@@ -312,10 +312,18 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   /* birre Mammafiore: si contano le bottiglie, si ordinano cartoni interi da 24 */
   'Birra Ichnusa': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni']},
   'Birra gluten free': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni'], prezzo:1.70, prezzoData:'2026-11-26'},
+  /* birre Mercadona: si contano le bottiglie, si comprano pack interi (Tropical da 6, Estrella e 1906 da 12) */
+  'Birra Tropical': {unita:'Bottiglia', conf:6, ordUnita:['Pack','Pack']},
+  'Estrella Galicia': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
+  'Birra 1906': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
+  /* verdure Carmur: si contano i pezzi, sotto 3 pezzi si ordina 1 kg (min 3 messo solo alla prima conversione, poi lo decidi tu) */
+  'Melanzane': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}},
+  'Peperoni': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}, prezzo:3.40, prezzoData:'2026-11-23'},
+  'Zucchine': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}, prezzo:3.10, prezzoData:'2026-11-23'},
   /* Carmur 23/11/2026: prezzi cambiati */
   /* patatine contate a buste da 2,5 kg: nell'ordine anche i kg */
   'Patatine': {unita:'Busta', conf:0, kgUnita:2.5, prezzo:4.60, prezzoData:'2026-11-24'},
-  'Peperoni': {prezzo:3.40, prezzoData:'2026-11-23'}, 'Zucchine': {prezzo:3.10, prezzoData:'2026-11-23'}, 'Pomodorini': {prezzo:4.70, prezzoData:'2026-11-23'}};
+  'Pomodorini': {prezzo:4.70, prezzoData:'2026-11-23'}};
 /* Carmur (fatture 03/11 e 20/11/2026), al kg o al pezzo */
 /* Coca-Cola EP fattura 2730289230 del 15/11/2026: netto sconti a cassa, cauzione cassa+vuoti (7,50) esclusa */
 Object.assign(PREZZI_FUERTE, {'Nestea limón':20.27 /* Fuze limón vetro 30 cl x24 */, 'Nestea mango':19.91 /* Fuze mango-piña x24 */,
@@ -750,7 +758,9 @@ function righeOrdine(c, list){
   return list.map(a => { const base = {id:a.id, nome:a.nome, unita:a.unita||'', sezione:a.sezione||'', fornitore:a.fornitore||''};
     if(isDir(a)){ const q = c.righe[a.id]; return {...base, g:null, scorta:0, ordine: q > 0 ? q : 0, diretto:true}; }
     const g = typeof c.righe[a.id] === 'number' ? c.righe[a.id] : null, sc = scortaDi(a,sedeScorte(c)), mx = maxDi(a,sedeScorte(c));
-    return {...base, g, scorta:sc, max:mx, ordine:calcOrdine(sc,g,a.unita,mx,Number(a.lotto)||0,Number(a.conf)||0)}; });
+    const o = calcOrdine(sc,g,a.unita,mx,Number(a.lotto)||0,Number(a.conf)||0);
+    /* contato a pezzi, ordinato a kg (verdure Carmur) */
+    return a.ordKg ? {...base, unita:'KG', unitaG:a.unita||'PZ', g, scorta:sc, max:mx, ordine:o} : {...base, g, scorta:sc, max:mx, ordine:o}; });
 }
 
 async function ordineAnticipato(i){
@@ -971,7 +981,7 @@ function renderChiuso(){
     ${S.admin?'<div class="acts"><button class="btn" id="csv">Esporta CSV</button><button class="btn" id="riapri">Riapri</button><button class="btn danger" id="elim">Elimina</button></div>':''}</div>
   ${S.admin && senza ? `<p class="note warn">${senza} articoli non hanno minimo né massimo per questa pizzeria e non generano ordini. Impostali in Catalogo e scorte.</p>` : ''}
   ${mano.length ? `<section class="card" style="padding:.8rem 1rem;margin:.6rem 0"><h3 style="margin:0 0 .4rem">Freschi: decidi tu quanto ordinare</h3>
-    ${mano.map(r => `<div class="row" style="display:flex;gap:.6rem;align-items:center;padding:.3rem 0"><span style="flex:1">${esc(r.nome)} <small class="muted">giacenza ${fmtN(r.g)} ${esc(r.unita||'')}</small></span>
+    ${mano.map(r => `<div class="row" style="display:flex;gap:.6rem;align-items:center;padding:.3rem 0"><span style="flex:1">${esc(r.nome)} <small class="muted">giacenza ${fmtN(r.g)} ${esc(r.unitaG||r.unita||'')}</small></span>
       <input data-mano="${esc(r.id)}" inputmode="decimal" placeholder="da ordinare" value="${r.ordine > 0 ? fmtN(r.ordine) : ''}" style="width:7rem"></div>`).join('')}
     <p class="small muted" style="margin:.4rem 0 0">Scrivi la quantità: l'articolo entra nell'ordine del suo fornitore qui sotto. Vuoto o 0 = non ordinare.</p></section>` : ''}
   <h2 class="h2">Ordini da inviare</h2>
@@ -997,7 +1007,7 @@ function renderChiuso(){
     : `<p class="empty">Nessun articolo sotto scorta: non c'è niente da ordinare.</p>`}
   <details class="det"><summary>Giacenze contate (${det.length})</summary><div class="tblw"><table class="tbl">
     <thead><tr><th>Articolo</th><th class="n">Giacenza ${fmt(c.data)}</th><th class="n">Min</th><th class="n">Max</th><th class="n">Ordine</th></tr></thead>
-    <tbody>${[...groupBy(det,'sezione')].map(([s,l])=>`<tr class="grp"><td colspan="5">${esc(s)}</td></tr>`+l.map(r=>`<tr><td>${esc(r.nome)}</td><td class="n">${r.diretto?'ordine diretto':typeof r.g==='number'?fmtN(r.g)+' '+esc(r.unita):'<span class="muted">non contato</span>'}</td><td class="n">${r.scorta>0?fmtN(r.scorta):'–'}</td><td class="n">${r.max>0?fmtN(r.max):'–'}</td><td class="n">${r.ordine>0?fmtN(r.ordine):''}</td></tr>`).join('')).join('')}</tbody></table></div></details>`);
+    <tbody>${[...groupBy(det,'sezione')].map(([s,l])=>`<tr class="grp"><td colspan="5">${esc(s)}</td></tr>`+l.map(r=>`<tr><td>${esc(r.nome)}</td><td class="n">${r.diretto?'ordine diretto':typeof r.g==='number'?fmtN(r.g)+' '+esc(r.unitaG||r.unita):'<span class="muted">non contato</span>'}</td><td class="n">${r.scorta>0?fmtN(r.scorta):'–'}</td><td class="n">${r.max>0?fmtN(r.max):'–'}</td><td class="n">${r.ordine>0?fmtN(r.ordine):''}</td></tr>`).join('')).join('')}</tbody></table></div></details>`);
   /* cambi la quantità proposta (es. 4 casse → 3); 0 = non ordinare */
   main().querySelectorAll('[data-q]').forEach(inp => inp.onchange = async () => {
     const r = (c.dettaglio||[]).find(x => x.id === inp.dataset.q); if(!r) return;
@@ -1206,7 +1216,7 @@ function renderChiusoSoloGiac(c){
   const contati = det.filter(r => typeof r.g === 'number');
   const inOrdine = det.filter(r => r.inOrdine || (typeof r.g === 'number' && (r.ordine > 0 || isMano(r.id))));
   const altri = det.filter(r => !inOrdine.includes(r));
-  const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unita||'') : 'non contato';
+  const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unitaG||r.unita||'') : 'non contato';
   const qtaOpts = r => { const vals = new Set([...Array(31).keys()]); if(isFraz(r.unita) || r.unita === 'Cassa') for(let v = 0.5; v < 10; v++) vals.add(v);
     const art = S.articoli.find(x => x.id === r.id), cf = art ? Number(art.conf) || 0 : 0; if(cf > 1) for(let k = 1; k <= 5; k++) vals.add(cf * k); if(r.ordine > 0) vals.add(r.ordine); return [...vals].sort((a,b)=>a-b); };
   const conForn = inOrdine.filter(r => r.ordine > 0 && fornScelto(r));
@@ -1237,7 +1247,7 @@ function renderChiusoSoloGiac(c){
     : '<p class="empty">Ancora nessun ordine pronto: scegli quantità e fornitore qui sopra.</p>'}
   <details class="det"><summary>Giacenze contate (${det.length})</summary><div class="tblw"><table class="tbl">
     <thead><tr><th>Articolo</th><th class="n">Giacenza ${fmt(c.data)}</th><th class="n">Min</th><th class="n">Max</th></tr></thead>
-    <tbody>${[...groupBy(det,'sezione')].map(([s,l])=>`<tr class="grp"><td colspan="4">${esc(s)}</td></tr>`+l.map(r=>`<tr><td>${esc(r.nome)}</td><td class="n">${typeof r.g==='number'?fmtN(r.g)+' '+esc(r.unita):'<span class="muted">non contato</span>'}</td><td class="n">${r.scorta>0?fmtN(r.scorta):'–'}</td><td class="n">${r.max>0?fmtN(r.max):'–'}</td></tr>`).join('')).join('')}</tbody></table></div></details>`);
+    <tbody>${[...groupBy(det,'sezione')].map(([s,l])=>`<tr class="grp"><td colspan="4">${esc(s)}</td></tr>`+l.map(r=>`<tr><td>${esc(r.nome)}</td><td class="n">${typeof r.g==='number'?fmtN(r.g)+' '+esc(r.unitaG||r.unita):'<span class="muted">non contato</span>'}</td><td class="n">${r.scorta>0?fmtN(r.scorta):'–'}</td><td class="n">${r.max>0?fmtN(r.max):'–'}</td></tr>`).join('')).join('')}</tbody></table></div></details>`);
   const salva = async () => { try{ await db.collection('conteggi').doc(c.id).update({dettaglio: JSON.parse(JSON.stringify(c.dettaglio))}); }catch(err){ toast('Errore: '+err.message,'err'); } renderChiusoSoloGiac(c); };
   const riga = id => (c.dettaglio||[]).find(x => x.id === id);
   main().querySelectorAll('[data-qta]').forEach(sel => sel.onchange = () => { const r = riga(sel.dataset.qta); if(!r) return; r.ordine = Number(sel.value) || 0; r.inOrdine = true; delete r.tolto; salva(); });
@@ -1615,7 +1625,7 @@ async function allineaCatalogo(){
   /* Fuerte: fornitori alternativi allineati al seed (es. liquori HGR anche da SDM Food) */
   const altSeed = new Map(fuerteStd().map(x => [x.nome, x.alt || []]));
   const altFu = S.articoli.filter(a => a.sedeSola && altSeed.has(a.nome) && JSON.stringify(a.alt || []) !== JSON.stringify(altSeed.get(a.nome)));
-  const fixFu = S.articoli.filter(a => a.sedeSola && FIX_FUERTE[a.nome] && Object.entries(FIX_FUERTE[a.nome]).some(([k,v]) => JSON.stringify(a[k]) !== JSON.stringify(v)));
+  const fixFu = S.articoli.filter(a => a.sedeSola && FIX_FUERTE[a.nome] && Object.entries(FIX_FUERTE[a.nome]).some(([k,v]) => k !== 'sediFu' && JSON.stringify(a[k]) !== JSON.stringify(v)));
   const sanf30 = S.articoli.filter(a => a.sezione === MAG30.sezione && !(SOLO_SEDI_ART[a.nome] && !SOLO_SEDI_ART[a.nome].includes(MAG30.sedeScorte))), riattiva30 = sanf30.length && sanf30.every(a => !attivo(a, MAG30.sedeScorte)) ? sanf30 : [];
   const sezSede = S.articoli.filter(a => SEDI.some(s => !sezInSede(a.sezione,s.id) && attivo(a,s.id)));
   std.forEach(x => { if(x.sedeSola) return; if(FORN_SEED_OVERRIDE[x.nome]) x.forn = FORN_SEED_OVERRIDE[x.nome]; if(SEZ_SEED_OVERRIDE[x.nome]) x.sez = SEZ_SEED_OVERRIDE[x.nome]; });
@@ -1643,7 +1653,7 @@ async function allineaCatalogo(){
   if(!await ask(righe.join('\n\n') + '\n\nProcedere?')) return;
   const b = db.batch();
   nuovi.filter(x => x.sedeSola).forEach(x => b.set(db.collection('articoli').doc(), {nome:x.nome, sezione:x.sez, fornitore:x.forn, unita:x.unit, ordine:ord++,
-    sedi:{[x.sedeSola]: {on:true, scorta:x.stock, max:x.max}}, sedeSola:x.sedeSola, alt:x.alt, mano:MANO_SEED.includes(x.nome), diretto:false, reparto:x.rep, lotto:0, conf:FUERTE_CONF[x.nome]||0, ...(FUERTE_ORD[x.nome] ? {ordUnita: FUERTE_ORD[x.nome]} : {}), ...(TORTE_FUERTE.includes(x.nome) ? {ordTorte: true} : {}), ...(FUERTE_LOTTO[x.nome] ? {lotto: FUERTE_LOTTO[x.nome]} : {}), ...(PREZZI_FUERTE[x.nome] ? {prezzo: PREZZI_FUERTE[x.nome], prezzoData: PREZZI_FUERTE_DATA} : {}), ...(FIX_FUERTE[x.nome] || {})}));
+    sedi:{[x.sedeSola]: {on:true, scorta:x.stock, max:x.max, ...((FIX_FUERTE[x.nome]||{}).sediFu||{})}}, sedeSola:x.sedeSola, alt:x.alt, mano:MANO_SEED.includes(x.nome), diretto:false, reparto:x.rep, lotto:0, conf:FUERTE_CONF[x.nome]||0, ...(FUERTE_ORD[x.nome] ? {ordUnita: FUERTE_ORD[x.nome]} : {}), ...(TORTE_FUERTE.includes(x.nome) ? {ordTorte: true} : {}), ...(FUERTE_LOTTO[x.nome] ? {lotto: FUERTE_LOTTO[x.nome]} : {}), ...(PREZZI_FUERTE[x.nome] ? {prezzo: PREZZI_FUERTE[x.nome], prezzoData: PREZZI_FUERTE_DATA} : {}), ...(({sediFu, ...fx}) => fx)(FIX_FUERTE[x.nome] || {})}));
   nuovi.filter(x => !x.sedeSola).forEach(x => { const scs = scorteSeed(x.sc), mxs = scorteSeed(x.mx), dir = SEZ_DIRETTE[x.sez]; const sedi = {};
     SEDI.forEach(s => sedi[s.id] = {on: !(dir && dir.escludi.includes(s.id)) && sezInSede(x.sez,s.id), scorta: dir ? 0 : scs[s.id], max: dir ? 0 : mxs[s.id]});
     b.set(db.collection('articoli').doc(), {lotto:LOTTI_SEED[x.nome]||0, conf:CONF_SEED[x.nome]||0, nome:x.nome, sezione:x.sez, fornitore:x.forn, unita:x.unit, ordine:ord++, sedi, diretto:!!dir, reparto:repSeed(x.sez,x.nome)}); });
@@ -1654,7 +1664,9 @@ async function allineaCatalogo(){
   riattiva30.forEach(a => b.update(db.collection('articoli').doc(a.id), {[`sedi.${MAG30.sedeScorte}.on`]: true}));
   prezzi.forEach(a => b.update(db.collection('articoli').doc(a.id), {prezzo: PREZZI_SEED[a.nome], prezzoData: PREZZI_DATA}));
   altFu.forEach(a => b.update(db.collection('articoli').doc(a.id), {alt: altSeed.get(a.nome)}));
-  fixFu.forEach(a => b.update(db.collection('articoli').doc(a.id), FIX_FUERTE[a.nome]));
+  fixFu.forEach(a => { const {sediFu, ...fx} = FIX_FUERTE[a.nome]; const up = {...fx};
+    if(sediFu && !a.ordKg){ const fu = (a.sedi||{})[a.sedeSola] || {}; up.sedi = {...(a.sedi||{}), [a.sedeSola]: {...fu, ...sediFu}}; }
+    b.update(db.collection('articoli').doc(a.id), up); });
   prezziFu.forEach(a => b.update(db.collection('articoli').doc(a.id), {prezzo: PREZZI_FUERTE[a.nome], prezzoData: '2026-11-23'}));
   confs.forEach(a => b.update(db.collection('articoli').doc(a.id), {conf: CONF_SEED[a.nome]}));
   cambiaForn.forEach(a => b.update(db.collection('articoli').doc(a.id), {fornitore: fornSeed[key(a.nome)]}));
