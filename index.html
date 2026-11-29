@@ -176,6 +176,9 @@ const WHATSAPP_ORDINI = '393281626931';
 const NOME_ORDINI = 'Luigi';
 /* i locali contano e chiudono; gli ordini ai fornitori li inoltra Luigi direttamente dall'app (niente più WhatsApp dal locale) */
 const INOLTRO_DIRETTO = true;
+/* pizzerie dove chi chiude la lista inoltra anche gli ordini ai fornitori (Luigi riceve comunque l'avviso) */
+const INOLTRO_STAFF = ['formigine'];
+const puoInoltrare = sede => S.admin || INOLTRO_STAFF.includes(sede);
 const waUrl = t => `https://wa.me/${WHATSAPP_ORDINI}?text=${encodeURIComponent(t)}`;
 /* Se il link a WhatsApp non si apre (anteprime che bloccano i link), mostra il testo da copiare */
 document.addEventListener('click', e => {
@@ -847,7 +850,7 @@ async function chiudiConta(){
   if(!S.admin && !offline && (INOLTRO_DIRETTO || soloGiac(c.sede))) try{ window.open(waUrl(testoAvviso(S.conta)), '_blank'); }catch(e){}
   if(c.reparto !== MAG30.id) try{ const ar = REPARTI.find(r => r.id !== c.reparto); const sa = await Promise.race([db.collection('conteggi').doc(`${c.sede}_${c.data}_${ar.id}`).get(), new Promise((_,rj)=>setTimeout(()=>rj(),4000))]); if(sa.exists) S.altro = {id: sa.id, ...sa.data()}; }catch(e){}
   renderChiuso();
-  toast(offline ? 'Lista chiusa. Verrà salvata appena torna la connessione.' : (INOLTRO_DIRETTO ? 'Lista chiusa: premi Invia su WhatsApp per avvisare ' + NOME_ORDINI : 'Lista chiusa: ora invia gli ordini'),'ok');
+  toast(offline ? 'Lista chiusa. Verrà salvata appena torna la connessione.' : (INOLTRO_STAFF.includes(c.sede) ? 'Lista chiusa: premi Invia su WhatsApp per avvisare ' + NOME_ORDINI + ', poi torna qui e inoltra gli ordini ai fornitori' : INOLTRO_DIRETTO ? 'Lista chiusa: premi Invia su WhatsApp per avvisare ' + NOME_ORDINI : 'Lista chiusa: ora invia gli ordini'),'ok');
 }
 
 function testoOrdine(c,f,list){
@@ -897,12 +900,13 @@ function testoEs(c,f,list){ const d = new Date(c.data + 'T12:00:00');
     return `- ${q} ${u[0] === 'kg' ? 'de ' : ''}${NOMI_ES[r.nome] || r.nome}`; }).join('\n') + '\n\nGracias';
 }
 function testoFornitore(c,f,list){ const al = righeAltro(c,f);
-  if(S.admin && FORN_ES.includes(f)) return testoEs(c,f,list);
-  if(!S.admin && !al.length) return testoOrdine(c,f,list);
+  const pi = puoInoltrare(c.sede);
+  if(pi && FORN_ES.includes(f)) return testoEs(c,f,list);
+  if(!pi && !al.length) return testoOrdine(c,f,list);
   const sez = [...groupBy([...list, ...al], r => r.sezione || 'Altro')];
   const nomeS = c.reparto === MAG30.id ? `${sedeNome(MAG30.sedeScorte)} (magazzino alla 2.0) – fattura ${FATT.amendola}` : sedeNome(c.sede);
   /* ai fornitori niente "Lista di domenica…": la data della giacenza li confonde */
-  return `*ORDINE ${f.toUpperCase()}${S.admin ? '' : ' – TUTTA LA PIZZERIA'}*\n${nomeS}\n${S.admin ? '' : `Lista di ${dayName(c.data)} ${fmt(c.data)}\n`}` + sez.map(([s,l]) => `\n*${(s === 'Sanfelici' && f !== 'Sanfelici' ? f : s).toUpperCase()}*\n` + l.map(rigaTxt).join('\n')).join('\n'); }
+  return `*ORDINE ${f.toUpperCase()}${pi ? '' : ' – TUTTA LA PIZZERIA'}*\n${nomeS}\n${pi ? '' : `Lista di ${dayName(c.data)} ${fmt(c.data)}\n`}` + sez.map(([s,l]) => `\n*${(s === 'Sanfelici' && f !== 'Sanfelici' ? f : s).toUpperCase()}*\n` + l.map(rigaTxt).join('\n')).join('\n'); }
 
 /* Le liste chiuse prima del 9/11 non hanno gli stati di invio: si considerano gestite */
 const STATI_DAL = '2026-11-09';
@@ -932,7 +936,7 @@ function renderChiuso(){
   /* stessa lista ridisegnata dopo una scelta: resta dove eri, non tornare in cima */
   S.tieniScroll = S.view === 'conta' && S.ultimoChiuso === c.id; S.ultimoChiuso = c.id;
   if(S.admin && soloGiac(c.sede)) return renderChiusoSoloGiac(c);
-  if(!S.admin && (soloGiac(c.sede) || INOLTRO_DIRETTO)){ const n = det.filter(r => typeof r.g === 'number').length, avviso = testoAvviso(c);
+  if(!S.admin && (soloGiac(c.sede) || (INOLTRO_DIRETTO && !INOLTRO_STAFF.includes(c.sede)))){ const n = det.filter(r => typeof r.g === 'number').length, avviso = testoAvviso(c);
     view('conta', `<button class="link back" data-sedeback>Cambia reparto</button>
       <div class="conta-head"><div><h1>${esc(sedeNome(c.sede))}, ${repNome(c.reparto)}</h1><p class="muted">Lista di ${dayName(c.data)} ${fmt(c.data)}, chiusa da ${esc(c.operatore||'')}</p></div></div>
       <div class="note" style="background:var(--basil-s,#e6f0e6);font-weight:700">Giacenza salvata: ${n} articoli contati. Grazie! Gli ordini ai fornitori li manda Luigi.</div>
@@ -959,11 +963,11 @@ function renderChiuso(){
     <p class="small muted" style="margin:.4rem 0 0">Scrivi la quantità: l'articolo entra nell'ordine del suo fornitore qui sotto. Vuoto o 0 = non ordinare.</p></section>` : ''}
   <h2 class="h2">Ordini da inviare</h2>
   ${!conStati(c) ? '' : (() => { const m = fornitoriDaInviare(c); return m.length
-      ? `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${S.admin ? (INOLTRO_DIRETTO ? 'Da inoltrare ai fornitori' : 'Il locale non ti ha ancora inviato') : 'Ancora da inviare'}: ${m.map(esc).join(', ')}.${S.admin ? '' : ' Tocca il pulsante di ogni fornitore e premi invia su WhatsApp.'}</p>`
+      ? `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${S.admin ? (INOLTRO_DIRETTO ? 'Da inoltrare ai fornitori' : 'Il locale non ti ha ancora inviato') : puoInoltrare(c.sede) ? 'Da inoltrare ai fornitori' : 'Ancora da inviare'}: ${m.map(esc).join(', ')}.${S.admin ? '' : puoInoltrare(c.sede) ? ' Per ogni fornitore tocca <b>Inoltra al fornitore</b>, scegli WhatsApp e la chat del fornitore.' : ' Tocca il pulsante di ogni fornitore e premi invia su WhatsApp.'}</p>`
       : soloGiac(c.sede) ? (groups.length ? `<p class="note">Ordine proposto dall'app in base a minimi e massimi: scegli il fornitore, togli quello che non serve e inoltra.</p>` : '')
-      : (groups.length ? `<p class="note" style="background:var(--basil-s);color:var(--basil-d);font-weight:700">${S.admin ? (INOLTRO_DIRETTO ? 'Tutti gli ordini sono stati inoltrati.' : 'Il locale ti ha inviato tutti gli ordini.') : 'Tutti gli ordini sono stati inviati.'}</p>` : ''); })()}
-  ${groups.length ? `<div class="ordini">${groups.map(([f,list,inv],i)=>{ const wa = (c.inviatiWa||{})[f], fw = (c.inoltrati||{})[f]; const fatto = inv || wa || fw, att = !fatto && inAttesa(c,f,altroDoc(c)); return `<article class="ord"${fatto?' style="opacity:.8"':''}><header><h3>${esc(f)}</h3>${S.admin
-      ? (!conStati(c) ? '' : (wa||inv) ? `<span class="pill ok">Ricevuto${wa?' alle '+oraBreve(wa):''}</span>` : fw ? `<span class="pill ok">Mandato da te alle ${oraBreve(fw)}</span>` : att ? `<span class="pill wip">${INOLTRO_DIRETTO ? 'Aspetta la lista ' + esc(an) : 'Lo manda ' + esc(an)}</span>` : soloGiac(c.sede) ? `<span class="pill wip">Da decidere</span>` : (INOLTRO_DIRETTO ? `<span class="pill wip">Da inoltrare</span>` : `<span class="pill todo">Non inviato dal locale</span>`))
+      : (groups.length ? `<p class="note" style="background:var(--basil-s);color:var(--basil-d);font-weight:700">${S.admin ? (INOLTRO_DIRETTO ? 'Tutti gli ordini sono stati inoltrati.' : 'Il locale ti ha inviato tutti gli ordini.') : puoInoltrare(c.sede) ? 'Tutti gli ordini sono stati inoltrati ai fornitori.' : 'Tutti gli ordini sono stati inviati.'}</p>` : ''); })()}
+  ${groups.length ? `<div class="ordini">${groups.map(([f,list,inv],i)=>{ const wa = (c.inviatiWa||{})[f], fw = (c.inoltrati||{})[f]; const fatto = inv || wa || fw, att = !fatto && inAttesa(c,f,altroDoc(c)), daChi = (c.inoltratiDa||{})[f]; return `<article class="ord"${fatto?' style="opacity:.8"':''}><header><h3>${esc(f)}</h3>${puoInoltrare(c.sede)
+      ? (!conStati(c) ? '' : (wa||inv) ? `<span class="pill ok">Ricevuto${wa?' alle '+oraBreve(wa):''}</span>` : fw ? `<span class="pill ok">Inoltrato${daChi && daChi !== NOME_ORDINI ? ' da ' + esc(daChi) : S.admin ? ' da te' : ''} alle ${oraBreve(fw)}</span>` : att ? `<span class="pill wip">${INOLTRO_DIRETTO ? 'Aspetta la lista ' + esc(an) : 'Lo manda ' + esc(an)}</span>` : soloGiac(c.sede) ? `<span class="pill wip">Da decidere</span>` : (INOLTRO_DIRETTO ? `<span class="pill wip">Da inoltrare</span>` : `<span class="pill todo">Non inviato dal locale</span>`))
       : (inv?'<span class="pill ok">Già inviato</span>':wa?`<span class="pill ok">Inviato alle ${oraBreve(wa)}</span>`:att?`<span class="pill wip">Lo manda ${esc(an)}</span>`:`<span class="pill todo">Da inviare</span>`)}</header>
     <ul>${list.map(r=>`<li><b>${S.admin && !fw ? `<input data-q="${esc(r.id)}" inputmode="decimal" value="${fmtN(r.ordine)}" aria-label="Quantità ${esc(r.nome)}" style="width:3.4rem;padding:.1rem .3rem;font:inherit;text-align:right">` : fmtN(r.ordine)} ${esc(r.unita)}</b>${esc(r.nome)}${S.admin && r.qtaProp != null ? ` <small class="muted">(proposti ${fmtN(r.qtaProp)})</small>` : ''}${r.fattura ? ` <small class="muted">fattura ${FATT[r.fattura]}</small>` : ''}${S.admin && !fw && r.fattura ? ` <button class="link small" data-fatt="${esc(r.id)}">→ fattura ${r.fattura === 'gramsci' ? '3.0' : '2.0'}</button>` : ''}${S.admin && !fw ? altDi(r,c).map(a => ` <button class="link small" data-sposta="${esc(r.id)}" data-a="${esc(a)}">→ ${esc(a)}</button>`).join('') : ''}${S.admin && !fw ? ` <button class="link small" data-togli="${esc(r.id)}" style="color:var(--tom)">✕ non ordinare</button>` : ''}</li>`).join('')}</ul>
     ${S.admin ? (() => { const t = (c.dettaglio||[]).filter(r => r.tolto && (r.fornitore||'Senza fornitore') === f); return t.length ? `<p class="small muted" style="margin:.3rem 0">Tolti da te: ${t.map(r => `${esc(r.nome)} (${fmtN(r.tolto)}) <button class="link small" data-rimetti="${esc(r.id)}">rimetti</button>`).join(', ')}</p>` : ''; })() : ''}
@@ -971,10 +975,10 @@ function renderChiuso(){
         if(!conP.length) return ''; const tot = conP.reduce((t,r) => t + r.ordine * prezzoDi(r.id), 0), mn = MIN_ORDINE[f];
         return `<p class="small" style="margin:.4rem 0">Valore stimato <b>${eur(tot)}</b>${conP.length < tutte.length ? ` <span class="muted">(${tutte.length - conP.length} articoli senza prezzo)</span>` : ''}${mn && tot < mn ? `<br><b style="color:var(--tom)">Sotto il minimo d'ordine ${esc(f)} di ${eur(mn)}</b>` : ''}</p>`; })() : ''}
     ${(() => { const al = righeAltro(c,f);
-        if(al.length) return `<p class="muted" style="margin:.4rem 0 .2rem">${list.length ? '+ ' : ''}${al.length} articoli ${esc(f)} di <b>${esc(an)}</b>, ${S.admin ? 'li inoltri' : 'partono'} insieme in un solo messaggio:</p><ul style="opacity:.75">${al.map(r => `<li><b>${fmtN(r.ordine)} ${esc(r.unita||'')}</b>${esc(r.nome)}</li>`).join('')}</ul>`;
-        if(!fatto && inAttesa(c,f,altroDoc(c))) return `<p class="muted" style="margin:.4rem 0">${esc(f)} parte in un solo messaggio per tutta la pizzeria: ${INOLTRO_DIRETTO && S.admin ? `aspetta che chiudano anche la lista ${esc(an)}, poi lo inoltri tutto insieme` : `lo manda ${esc(an)} quando chiude la sua lista`}.${S.admin ? '' : ` Se oggi ${esc(an)} non fa la lista, premi <b>Invia lo stesso</b>.`}</p>`;
+        if(al.length) return `<p class="muted" style="margin:.4rem 0 .2rem">${list.length ? '+ ' : ''}${al.length} articoli ${esc(f)} di <b>${esc(an)}</b>, ${puoInoltrare(c.sede) ? 'li inoltri' : 'partono'} insieme in un solo messaggio:</p><ul style="opacity:.75">${al.map(r => `<li><b>${fmtN(r.ordine)} ${esc(r.unita||'')}</b>${esc(r.nome)}</li>`).join('')}</ul>`;
+        if(!fatto && inAttesa(c,f,altroDoc(c))) return `<p class="muted" style="margin:.4rem 0">${esc(f)} parte in un solo messaggio per tutta la pizzeria: ${INOLTRO_DIRETTO && puoInoltrare(c.sede) ? `aspetta che chiudano anche la lista ${esc(an)}, poi lo inoltri tutto insieme` : `lo manda ${esc(an)} quando chiude la sua lista`}.${puoInoltrare(c.sede) ? '' : ` Se oggi ${esc(an)} non fa la lista, premi <b>Invia lo stesso</b>.`}</p>`;
         return ''; })()}
-    <div class="ord-acts">${S.admin
+    <div class="ord-acts">${puoInoltrare(c.sede)
       ? `<button class="btn primary" data-share="${i}">${righeAltro(c,f).length ? 'Inoltra al fornitore (tutta la pizzeria)' : 'Inoltra al fornitore'}</button>`
       : `<a class="btn${fatto||att?'':' primary'}" target="_blank" rel="noopener" data-sent data-forn="${esc(f)}" href="${waUrl(testoFornitore(c,f,list))}">${fatto?'Rimanda':att?'Invia lo stesso':'Invia ordine '+esc(f)+' a '+NOME_ORDINI}</a>`}<button class="btn" data-copy="${i}">Copia testo</button></div></article>`; }).join('')}</div>`
     : `<p class="empty">Nessun articolo sotto scorta: non c'è niente da ordinare.</p>`}
@@ -1017,9 +1021,10 @@ function renderChiuso(){
       try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){} renderChiuso(); return; }
     const sh = e.target.closest('[data-share]');
     if(sh){ const [f,list] = groups[+sh.dataset.share]; const t = testoFornitore(c,f,list); const conAltro = righeAltro(c,f).length > 0;
-      const segnaInoltro = async () => { const ora = new Date().toISOString(); c.inoltrati = {...(c.inoltrati||{}), [f]: ora};
-        try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){}
-        if(conAltro){ S.altro.inoltrati = {...(S.altro.inoltrati||{}), [f]: ora}; try{ await db.collection('conteggi').doc(S.altro.id).update({inoltrati: S.altro.inoltrati}); }catch(err){} }
+      const chi = S.admin ? NOME_ORDINI : (c.operatore || 'locale');
+      const segnaInoltro = async () => { const ora = new Date().toISOString(); c.inoltrati = {...(c.inoltrati||{}), [f]: ora}; c.inoltratiDa = {...(c.inoltratiDa||{}), [f]: chi};
+        try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati, inoltratiDa: c.inoltratiDa}); }catch(err){ if(!S.admin) toast('Inoltro non registrato: '+err.message,'err'); }
+        if(conAltro){ S.altro.inoltrati = {...(S.altro.inoltrati||{}), [f]: ora}; S.altro.inoltratiDa = {...(S.altro.inoltratiDa||{}), [f]: chi}; try{ await db.collection('conteggi').doc(S.altro.id).update({inoltrati: S.altro.inoltrati, inoltratiDa: S.altro.inoltratiDa}); }catch(err){} }
         if(S.conta === c) renderChiuso(); };
       if(navigator.share){ try{ await navigator.share({text: t}); await segnaInoltro(); return; }catch(err){ if(err && err.name === 'AbortError') return; } }
       await segnaInoltro(); location.href = 'https://wa.me/?text=' + encodeURIComponent(t); return; }
@@ -1029,7 +1034,7 @@ function renderChiuso(){
   if(S.admin){
     $('#csv').onclick = () => exportCSV(c);
     $('#riapri').onclick = async () => { if(!await ask('Riaprire la lista? Il tablet potrà modificarla di nuovo.')) return;
-      await db.collection('conteggi').doc(c.id).update({stato:'bozza', dettaglio:FV.delete(), chiuso:FV.delete(), inviatiWa:FV.delete(), inoltrati:FV.delete()}); openConta(c.sede,c.data,c.reparto); };
+      await db.collection('conteggi').doc(c.id).update({stato:'bozza', dettaglio:FV.delete(), chiuso:FV.delete(), inviatiWa:FV.delete(), inoltrati:FV.delete(), inoltratiDa:FV.delete()}); openConta(c.sede,c.data,c.reparto); };
     $('#elim').onclick = async () => { if(!await ask('Eliminare definitivamente questa lista?')) return;
       await db.collection('conteggi').doc(c.id).delete(); toast('Lista eliminata','ok'); openSede(c.sede,c.data); };
   }
@@ -1235,7 +1240,7 @@ function renderChiusoSoloGiac(c){
     await segna(); location.href = 'https://wa.me/?text=' + encodeURIComponent(t); };
   $('#csv').onclick = () => exportCSV(c);
   $('#riapri').onclick = async () => { if(!await ask('Riaprire la lista? Il tablet potrà modificarla di nuovo.')) return;
-    await db.collection('conteggi').doc(c.id).update({stato:'bozza', dettaglio:FV.delete(), chiuso:FV.delete(), inviatiWa:FV.delete(), inoltrati:FV.delete()}); openConta(c.sede,c.data,c.reparto); };
+    await db.collection('conteggi').doc(c.id).update({stato:'bozza', dettaglio:FV.delete(), chiuso:FV.delete(), inviatiWa:FV.delete(), inoltrati:FV.delete(), inoltratiDa:FV.delete()}); openConta(c.sede,c.data,c.reparto); };
   $('#elim').onclick = async () => { if(!await ask('Eliminare definitivamente questa lista?')) return;
     await db.collection('conteggi').doc(c.id).delete(); toast('Lista eliminata','ok'); openSede(c.sede,c.data); };
 }
