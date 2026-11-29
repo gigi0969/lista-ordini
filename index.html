@@ -183,6 +183,12 @@ const puoInoltrare = sede => S.admin || INOLTRO_STAFF.includes(sede);
 const telNorm = v => { let d = String(v||'').replace(/\D/g,''); if(d.startsWith('00')) d = d.slice(2);
   if(/^3\d{8,9}$/.test(d)) d = '39' + d; else if(/^[6789]\d{8}$/.test(d)) d = '34' + d; return d; };
 const telForn = (sede, f) => (S.telefoni||{})[sede + '|' + f] || '';
+/* bevande: l'ultimo giorno del mese l'ordine non si manda, si manda il 1° (spunta in Catalogo → Telefoni fornitori) */
+const BEV_FINEMESE = ['Doreca','Sanfelici'];
+const fineMeseForn = (sede, f) => { if(soloGiac(sede)) return false; const v = (S.telefoni||{})[sede + '|' + f + '|fm']; return v === undefined ? BEV_FINEMESE.includes(f) : !!v; };
+const avvisoFineMese = (sede, f) => { if(!fineMeseForn(sede, f)) return ''; const o = new Date(), d = new Date(o); d.setDate(o.getDate() + 1);
+  return d.getDate() === 1 ? `Oggi è ${fmt(ymd(o))}, ultimo giorno del mese: l'ordine ${f} fallo domani ${dayName(ymd(d))} ${fmt(ymd(d))}.` : ''; };
+const notaFineMese = (sede, f) => { const a = avvisoFineMese(sede, f); return a ? `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700;margin:.4rem 0">⚠ ${esc(a)}</p>` : ''; };
 /* apre la chat WhatsApp del fornitore col testo già scritto (va chiamata subito al tocco, prima di altre attese) */
 const apriChatForn = (tel, t) => { const u = `https://wa.me/${tel}?text=${encodeURIComponent(t)}`; let w = null; try{ w = window.open(u, '_blank'); }catch(e){} if(!w) location.href = u; };
 const waUrl = t => `https://wa.me/${WHATSAPP_ORDINI}?text=${encodeURIComponent(t)}`;
@@ -976,8 +982,8 @@ function renderChiuso(){
   ${groups.length ? `<div class="ordini">${groups.map(([f,list,inv],i)=>{ const wa = (c.inviatiWa||{})[f], fw = (c.inoltrati||{})[f]; const fatto = inv || wa || fw, att = !fatto && inAttesa(c,f,altroDoc(c)), daChi = (c.inoltratiDa||{})[f]; return `<article class="ord"${fatto?' style="opacity:.8"':''}><header><h3>${esc(f)}</h3>${puoInoltrare(c.sede)
       ? (!conStati(c) ? '' : (wa||inv) ? `<span class="pill ok">Ricevuto${wa?' alle '+oraBreve(wa):''}</span>` : fw ? `<span class="pill ok">Inoltrato${daChi && daChi !== NOME_ORDINI ? ' da ' + esc(daChi) : S.admin ? ' da te' : ''} alle ${oraBreve(fw)}</span>` : att ? `<span class="pill wip">${INOLTRO_DIRETTO ? 'Aspetta la lista ' + esc(an) : 'Lo manda ' + esc(an)}</span>` : soloGiac(c.sede) ? `<span class="pill wip">Da decidere</span>` : (INOLTRO_DIRETTO ? `<span class="pill wip">Da inoltrare</span>` : `<span class="pill todo">Non inviato dal locale</span>`))
       : (inv?'<span class="pill ok">Già inviato</span>':wa?`<span class="pill ok">Inviato alle ${oraBreve(wa)}</span>`:att?`<span class="pill wip">Lo manda ${esc(an)}</span>`:`<span class="pill todo">Da inviare</span>`)}</header>
-    <ul>${list.map(r=>`<li><b>${S.admin && !fw ? `<input data-q="${esc(r.id)}" inputmode="decimal" value="${fmtN(r.ordine)}" aria-label="Quantità ${esc(r.nome)}" style="width:3.4rem;padding:.1rem .3rem;font:inherit;text-align:right">` : fmtN(r.ordine)} ${esc(r.unita)}</b>${esc(r.nome)}${S.admin && r.qtaProp != null ? ` <small class="muted">(proposti ${fmtN(r.qtaProp)})</small>` : ''}${r.fattura ? ` <small class="muted">fattura ${FATT[r.fattura]}</small>` : ''}${S.admin && !fw && r.fattura ? ` <button class="link small" data-fatt="${esc(r.id)}">→ fattura ${r.fattura === 'gramsci' ? '3.0' : '2.0'}</button>` : ''}${S.admin && !fw ? altDi(r,c).map(a => ` <button class="link small" data-sposta="${esc(r.id)}" data-a="${esc(a)}">→ ${esc(a)}</button>`).join('') : ''}${S.admin && !fw ? ` <button class="link small" data-togli="${esc(r.id)}" style="color:var(--tom)">✕ non ordinare</button>` : ''}</li>`).join('')}</ul>
-    ${S.admin ? (() => { const t = (c.dettaglio||[]).filter(r => r.tolto && (r.fornitore||'Senza fornitore') === f); return t.length ? `<p class="small muted" style="margin:.3rem 0">Tolti da te: ${t.map(r => `${esc(r.nome)} (${fmtN(r.tolto)}) <button class="link small" data-rimetti="${esc(r.id)}">rimetti</button>`).join(', ')}</p>` : ''; })() : ''}
+    ${notaFineMese(c.sede,f)}<ul>${list.map(r=>`<li><b>${puoInoltrare(c.sede) && !fw ? `<input data-q="${esc(r.id)}" inputmode="decimal" value="${fmtN(r.ordine)}" aria-label="Quantità ${esc(r.nome)}" style="width:3.4rem;padding:.1rem .3rem;font:inherit;text-align:right">` : fmtN(r.ordine)} ${esc(r.unita)}</b>${esc(r.nome)}${puoInoltrare(c.sede) && r.qtaProp != null ? ` <small class="muted">(proposti ${fmtN(r.qtaProp)}${r.modDa && r.modDa !== NOME_ORDINI ? ', cambiato da ' + esc(r.modDa) : ''})</small>` : ''}${r.fattura ? ` <small class="muted">fattura ${FATT[r.fattura]}</small>` : ''}${S.admin && !fw && r.fattura ? ` <button class="link small" data-fatt="${esc(r.id)}">→ fattura ${r.fattura === 'gramsci' ? '3.0' : '2.0'}</button>` : ''}${S.admin && !fw ? altDi(r,c).map(a => ` <button class="link small" data-sposta="${esc(r.id)}" data-a="${esc(a)}">→ ${esc(a)}</button>`).join('') : ''}${puoInoltrare(c.sede) && !fw ? ` <button class="link small" data-togli="${esc(r.id)}" style="color:var(--tom)">✕ non ordinare</button>` : ''}</li>`).join('')}</ul>
+    ${puoInoltrare(c.sede) ? (() => { const t = (c.dettaglio||[]).filter(r => r.tolto && (r.fornitore||'Senza fornitore') === f); return t.length ? `<p class="small muted" style="margin:.3rem 0">Tolti dall'ordine: ${t.map(r => `${esc(r.nome)} (${fmtN(r.tolto)}${r.modDa && r.modDa !== NOME_ORDINI ? ', da ' + esc(r.modDa) : ''}) <button class="link small" data-rimetti="${esc(r.id)}">rimetti</button>`).join(', ')}</p>` : ''; })() : ''}
     ${S.admin ? (() => { const tutte = [...list, ...righeAltro(c,f)]; const conP = tutte.filter(r => prezzoDi(r.id) > 0);
         if(!conP.length) return ''; const tot = conP.reduce((t,r) => t + r.ordine * prezzoDi(r.id), 0), mn = MIN_ORDINE[f];
         return `<p class="small" style="margin:.4rem 0">Valore stimato <b>${eur(tot)}</b>${conP.length < tutte.length ? ` <span class="muted">(${tutte.length - conP.length} articoli senza prezzo)</span>` : ''}${mn && tot < mn ? `<br><b style="color:var(--tom)">Sotto il minimo d'ordine ${esc(f)} di ${eur(mn)}</b>` : ''}</p>`; })() : ''}
@@ -996,7 +1002,7 @@ function renderChiuso(){
   main().querySelectorAll('[data-q]').forEach(inp => inp.onchange = async () => {
     const r = (c.dettaglio||[]).find(x => x.id === inp.dataset.q); if(!r) return;
     const v = Math.max(0, parseFloat((inp.value||'').replace(',','.')) || 0);
-    if(r.qtaProp == null) r.qtaProp = r.ordine;
+    if(r.qtaProp == null) r.qtaProp = r.ordine; r.modDa = S.admin ? NOME_ORDINI : (c.operatore || 'locale');
     if(v > 0){ r.ordine = v; if(r.qtaProp === v) delete r.qtaProp; } else { r.tolto = r.qtaProp; r.ordine = 0; delete r.qtaProp; }
     try{ await db.collection('conteggi').doc(c.id).update({dettaglio: JSON.parse(JSON.stringify(c.dettaglio))}); }catch(err){ toast('Errore: '+err.message,'err'); }
     toast(v > 0 ? `${r.nome}: ${fmtN(v)} ${r.unita||''}` : `${r.nome} tolto dall'ordine`,'ok'); renderChiuso(); });
@@ -1008,7 +1014,7 @@ function renderChiuso(){
   main().onclick = async e => {
     const tg = e.target.closest('[data-togli]'), rm = e.target.closest('[data-rimetti]');
     if(tg || rm){ const r = (c.dettaglio||[]).find(x => x.id === (tg||rm).dataset[tg ? 'togli' : 'rimetti']); if(!r) return;
-      if(tg){ r.tolto = r.ordine; r.ordine = 0; } else { r.ordine = r.tolto; delete r.tolto; }
+      if(tg){ r.tolto = r.ordine; r.ordine = 0; r.modDa = S.admin ? NOME_ORDINI : (c.operatore || 'locale'); } else { r.ordine = r.tolto; delete r.tolto; delete r.modDa; }
       try{ await db.collection('conteggi').doc(c.id).update({dettaglio: JSON.parse(JSON.stringify(c.dettaglio))}); }catch(err){ toast('Errore: '+err.message,'err'); }
       toast(tg ? `${r.nome} tolto dall'ordine` : `${r.nome} rimesso nell'ordine`,'ok'); renderChiuso(); return; }
     const ft = e.target.closest('[data-fatt]');
@@ -1027,7 +1033,8 @@ function renderChiuso(){
       (tt ? groups : [groups[+sg.dataset.segna]]).forEach(([f]) => { if(!c.inoltrati[f]) c.inoltrati[f] = ora; });
       try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){} renderChiuso(); return; }
     const sh = e.target.closest('[data-share]');
-    if(sh){ const [f,list] = groups[+sh.dataset.share]; const t = testoFornitore(c,f,list); const conAltro = righeAltro(c,f).length > 0;
+    if(sh){ const [f,list] = groups[+sh.dataset.share]; const t = testoFornitore(c,f,list);
+      { const fm = avvisoFineMese(c.sede, f); if(fm && !await ask(fm + ' Mandarlo lo stesso adesso?')) return; } const conAltro = righeAltro(c,f).length > 0;
       const chi = S.admin ? NOME_ORDINI : (c.operatore || 'locale');
       const segnaInoltro = async () => { const ora = new Date().toISOString(); c.inoltrati = {...(c.inoltrati||{}), [f]: ora}; c.inoltratiDa = {...(c.inoltratiDa||{}), [f]: chi};
         try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati, inoltratiDa: c.inoltratiDa}); }catch(err){ if(!S.admin) toast('Inoltro non registrato: '+err.message,'err'); }
@@ -1221,7 +1228,7 @@ function renderChiusoSoloGiac(c){
   ${senzaForn.length ? `<p class="note warn">Scegli il fornitore per: ${senzaForn.map(r => esc(r.nome)).join(', ')}.</p>` : ''}
   <h2 class="h2">Invia ai fornitori</h2>
   ${perF.length ? `<div class="ordini">${perF.map(([f,list],i) => { const fw = (c.inoltrati||{})[f]; return `<article class="ord"${fw?' style="opacity:.8"':''}><header><h3>${esc(f)}</h3>${fw ? `<span class="pill ok">Mandato alle ${oraBreve(fw)}</span>` : '<span class="pill wip">Da inoltrare</span>'}</header>
-    <ul>${list.map(r => `<li><b>${esc(qtaTxt(r))}</b>${esc(r.nome)}</li>`).join('')}</ul>
+    ${notaFineMese(c.sede,f)}<ul>${list.map(r => `<li><b>${esc(qtaTxt(r))}</b>${esc(r.nome)}</li>`).join('')}</ul>
     ${(() => { const cp = list.filter(r => prezzoF(r,f) > 0); if(!cp.length) return ''; const tot = cp.reduce((t,r) => t + r.ordine * prezzoF(r,f), 0);
       return `<p class="small" style="margin:.4rem 0">Valore stimato <b>${eur(tot)}</b>${cp.length < list.length ? ` <span class="muted">(${list.length - cp.length} senza prezzo)</span>` : ''}</p>`; })()}
     <div class="ord-acts"><button class="btn primary" data-inv="${i}">${fw ? 'Inoltra di nuovo' : (telForn(c.sede,f) ? 'Manda a ' + esc(f) + ' su WhatsApp' : 'Inoltra a ' + esc(f))}</button><button class="btn" data-cp="${i}">Copia testo</button></div>
@@ -1242,6 +1249,7 @@ function renderChiusoSoloGiac(c){
     const vf = e.target.closest('[data-vedifatt]'); if(vf){ vediFattura(vf.dataset.vedifatt); return; }
     const iv = e.target.closest('[data-inv]'), cp = e.target.closest('[data-cp]'); if(!iv && !cp) return;
     const [f,list] = perF[+(iv||cp).dataset[iv ? 'inv' : 'cp']]; const t = testoFornitore(c,f,list);
+    if(iv){ const fm = avvisoFineMese(c.sede, f); if(fm && !await ask(fm + ' Mandarlo lo stesso adesso?')) return; }
     if(cp){ navigator.clipboard.writeText(t).then(()=>toast('Testo copiato','ok'),()=>toast('Copia non riuscita','err')); return; }
     const segna = async () => { c.inoltrati = {...(c.inoltrati||{}), [f]: new Date().toISOString()}; try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){} if(S.conta === c) renderChiusoSoloGiac(c); };
     const tel = telForn(c.sede, f); if(tel){ apriChatForn(tel, t); await segna(); return; }
@@ -1476,9 +1484,9 @@ function renderCatalogo(keep){
     <p class="muted small"><b>Min</b>: sotto questa giacenza si ordina. <b>Max</b>: la quantità da raggiungere con l'ordine (ordine = max − giacenza). Esempio Farina Lucia min 10, max 45: con 7 sacchi ordina 38, con 12 non ordina. Senza max l'ordine riporta solo al minimo; senza min e max l'articolo viene contato ma non ordinato. Tocca il nome per modificarlo.</p>
     <details class="det"><summary>Fornitori (${forn.length})</summary><ul class="forn">${forn.map(([f,l])=>`<li><span>${esc(f||'Senza fornitore')}</span><small class="muted">${l.length} articoli</small><button class="link" data-ren="${esc(f)}">Rinomina</button></li>`).join('')}</ul></details>
     <details class="det" id="teldet"><summary>Telefoni WhatsApp fornitori · ${esc(sedeNome(sede))} (${fornTel.filter(f => telForn(sede,f)).length}/${fornTel.length})</summary>
-      <p class="small muted" style="margin:.4rem 0">Con il numero, "Inoltra" apre direttamente la chat del fornitore con l'ordine già scritto. Vale solo per questa pizzeria. Vuoto = si sceglie la chat a mano.</p>
-      <ul class="forn">${fornTel.map(f => `<li><span>${esc(f)}</span><input data-tel="${esc(f)}" inputmode="tel" placeholder="es. 333 1234567" value="${esc(telForn(sede,f))}" style="width:11rem;padding:.25rem .4rem;font:inherit"></li>`).join('')}</ul>
-      <p><button class="btn primary" id="telsave">Salva telefoni</button></p></details>
+      <p class="small muted" style="margin:.4rem 0">Con il numero, "Inoltra" apre direttamente la chat del fornitore con l'ordine già scritto. Vale solo per questa pizzeria. Vuoto = si sceglie la chat a mano.${soloGiac(sede) ? '' : ` "Fine mese → il 1°": l'ultimo giorno del mese l'app avvisa di mandare l'ordine il giorno dopo (bevande).`}</p>
+      <ul class="forn">${fornTel.map(f => `<li><span>${esc(f)}</span><input data-tel="${esc(f)}" inputmode="tel" placeholder="es. 333 1234567" value="${esc(telForn(sede,f))}" style="width:11rem;padding:.25rem .4rem;font:inherit">${soloGiac(sede) ? '' : `<label class="chk small" title="L'ultimo giorno del mese avvisa di mandare l'ordine il 1°"><input type="checkbox" data-fm="${esc(f)}"${fineMeseForn(sede,f) ? ' checked' : ''}> fine mese → il 1°</label>`}</li>`).join('')}</ul>
+      <p><button class="btn primary" id="telsave">Salva</button></p></details>
     <div id="cat">${groups.map(([s,list])=>`<section class="sez"><h2>${esc(s)} <small class="muted" style="font-weight:400">· ${esc(sedeNome(sede))}</small><span class="sez-n"><label class="chk" style="font-size:.85rem"><input type="checkbox" data-sezon="${esc(s)}"${list.some(a => { const p = S.catPending[a.id]; return p && p.on !== undefined ? p.on : attivo(a,sede); })?' checked':''}> In uso</label> · ${[...new Set(list.map(a=>repNome(repDi(a))))].join(', ')}, ${list.length}</span></h2>${list.map(a=>catRow(a,sede)).join('')}</section>`).join('')}</div>
     <div class="bar" id="cbar"${np?'':' hidden'}><div class="bar-row"><span id="cpn">${np} articoli modificati</span><button class="btn" id="cann">Annulla</button><button class="btn primary" id="csave">Salva modifiche</button></div></div>`, keep);
 
@@ -1491,8 +1499,9 @@ function renderCatalogo(keep){
   $('#telsave').onclick = async () => { const t = {...(S.telefoni||{})}; let bad = [];
     main().querySelectorAll('[data-tel]').forEach(i => { const k = sede + '|' + i.dataset.tel, n = telNorm(i.value);
       if(!i.value.trim()) delete t[k]; else if(n.length < 10 || n.length > 15) bad.push(i.dataset.tel); else t[k] = n; });
+    main().querySelectorAll('[data-fm]').forEach(i => { t[sede + '|' + i.dataset.fm + '|fm'] = i.checked; });
     if(bad.length){ toast('Numero non valido: ' + bad.join(', '),'err'); return; }
-    try{ await db.collection('config').doc('telefoni').set(t); S.telefoni = t; toast('Telefoni salvati','ok'); renderCatalogo(true); const d = $('#teldet'); if(d) d.open = true; }
+    try{ await db.collection('config').doc('telefoni').set(t); S.telefoni = t; toast('Fornitori salvati','ok'); renderCatalogo(true); const d = $('#teldet'); if(d) d.open = true; }
     catch(e){ toast('Salvataggio non riuscito: '+e.message,'err'); } };
   $('#allinea').onclick = allineaCatalogo;
   $('#galc').onchange = async e => {
