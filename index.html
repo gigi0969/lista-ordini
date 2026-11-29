@@ -1486,7 +1486,7 @@ function renderCatalogo(keep){
     <details class="det" id="teldet"><summary>Telefoni WhatsApp fornitori · ${esc(sedeNome(sede))} (${fornTel.filter(f => telForn(sede,f)).length}/${fornTel.length})</summary>
       <p class="small muted" style="margin:.4rem 0">Con il numero, "Inoltra" apre direttamente la chat del fornitore con l'ordine già scritto. Vale solo per questa pizzeria. Vuoto = si sceglie la chat a mano.${soloGiac(sede) ? '' : ` "Fine mese → il 1°": l'ultimo giorno del mese l'app avvisa di mandare l'ordine il giorno dopo (bevande).`}</p>
       <ul class="forn">${fornTel.map(f => `<li><span>${esc(f)}</span><input data-tel="${esc(f)}" inputmode="tel" placeholder="es. 333 1234567" value="${esc(telForn(sede,f))}" style="width:11rem;padding:.25rem .4rem;font:inherit">${soloGiac(sede) ? '' : `<label class="chk small" title="L'ultimo giorno del mese avvisa di mandare l'ordine il 1°"><input type="checkbox" data-fm="${esc(f)}"${fineMeseForn(sede,f) ? ' checked' : ''}> fine mese → il 1°</label>`}</li>`).join('')}</ul>
-      <p><button class="btn primary" id="telsave">Salva</button></p></details>
+      <p><button class="btn primary" id="telsave">Salva</button>${soloGiac(sede) ? '' : ` <button class="btn" id="telcopia">Copia sulle altre pizzerie italiane</button>`}</p></details>
     <div id="cat">${groups.map(([s,list])=>`<section class="sez"><h2>${esc(s)} <small class="muted" style="font-weight:400">· ${esc(sedeNome(sede))}</small><span class="sez-n"><label class="chk" style="font-size:.85rem"><input type="checkbox" data-sezon="${esc(s)}"${list.some(a => { const p = S.catPending[a.id]; return p && p.on !== undefined ? p.on : attivo(a,sede); })?' checked':''}> In uso</label> · ${[...new Set(list.map(a=>repNome(repDi(a))))].join(', ')}, ${list.length}</span></h2>${list.map(a=>catRow(a,sede)).join('')}</section>`).join('')}</div>
     <div class="bar" id="cbar"${np?'':' hidden'}><div class="bar-row"><span id="cpn">${np} articoli modificati</span><button class="btn" id="cann">Annulla</button><button class="btn primary" id="csave">Salva modifiche</button></div></div>`, keep);
 
@@ -1496,6 +1496,14 @@ function renderCatalogo(keep){
     S.catPending = {}; setSedeAttiva(e.target.value); renderCatalogo(true);
   };
   $('#nuovo').onclick = () => editArticolo(null);
+  const tc = $('#telcopia'); if(tc) tc.onclick = async () => {
+    const altre = SEDI.filter(x => x.id !== sede && !soloGiac(x.id) && !SEDI_SEPARATE.includes(x.id));
+    const mie = Object.entries(S.telefoni||{}).filter(([k]) => k.startsWith(sede + '|'));
+    if(!mie.length){ toast('Prima salva i numeri di questa pizzeria','err'); return; }
+    if(!await ask(`Copiare i ${mie.filter(([k]) => !k.endsWith('|fm')).length} numeri e le spunte di fine mese di ${sedeNome(sede)} su ${altre.map(x => x.nome).join(', ')}? I numeri già inseriti lì per gli stessi fornitori vengono sostituiti.`)) return;
+    const t = {...(S.telefoni||{})}; altre.forEach(x => mie.forEach(([k,v]) => { t[x.id + k.slice(sede.length)] = v; }));
+    try{ await db.collection('config').doc('telefoni').set(t); S.telefoni = t; toast('Numeri copiati sulle altre pizzerie','ok'); }
+    catch(e){ toast('Copia non riuscita: '+e.message,'err'); } };
   $('#telsave').onclick = async () => { const t = {...(S.telefoni||{})}; let bad = [];
     main().querySelectorAll('[data-tel]').forEach(i => { const k = sede + '|' + i.dataset.tel, n = telNorm(i.value);
       if(!i.value.trim()) delete t[k]; else if(n.length < 10 || n.length > 15) bad.push(i.dataset.tel); else t[k] = n; });
