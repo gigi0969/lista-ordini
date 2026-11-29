@@ -234,7 +234,7 @@ const SEED = [
  ['Per i dolci','Metro','PZ','Panna spray|Cacao|Zucchero a velo|Zucchero Dietor|Topping cioccolato|Topping frutti di bosco|Tovaglioli piccoli neri'],
  ['Liquori','Sammarco','Bottiglia','Liquore pistacchio:Bottiglia:2,2,2,0:3,3,3,0|Limoncello:Bottiglia:2,2,2,0:3,3,3,0|Liquore crema babà:Bottiglia:2,2,2,0:3,3,3,0|Liquore liquirizia:Bottiglia:2,2,2,0:3,3,3,0|Viagroncello:Bottiglia:2,2,2,0:3,3,3,0|Meloncino:Bottiglia:2,2,2,0:3,3,3,0'],
  ['Caffetteria Bonetti','Bonetti','PZ','Caffè|Deca|Orzo|Zucchero|Zucchero di canna'],
- ['Bibite','Doreca','CT','Acqua gas 0,5|Acqua nat 0,5|Acqua personale gas|Acqua personale/bar nat|Birra 66 Moretti/Peroni|Coca 1,5 lt plastica|Coca lattina|Coca Zero lattina|Coca senza caffeina lattina|Coca vetro 33|Coca Zero vetro 33|Fanta vetro 33|Sprite vetro 33|Estathe lattina limone|Estathe lattina pesca'],
+ ['Bibite','Doreca','CT','Acqua gas 0,5|Acqua nat 0,5|Acqua personale gas|Acqua personale/bar nat|Birra 66 Moretti/Peroni|Coca 1,5 lt plastica|Coca lattina|Coca Zero lattina|Coca senza caffeina vetro 33 cl|Coca vetro 33|Coca Zero vetro 33|Fanta vetro 33|Sprite vetro 33|Estathe lattina limone|Estathe lattina pesca'],
  ['Verdure','Etna Fruit','PZ','Aglio|Ananas|Arance/pompelmi|Basilico|Cipolla bianca:KG|Cipolla rossa:KG|Fiori di zucca|Fragole|Funghi freschi:KG|Insalata lattuga|Limoni Amalfi:KG|Melanzane:Cassa|Patate rosse:Cassa|Patate fresche:KG|Peperoni:Cassa|Pomodorini:KG|Pomodoro cuore di bue:KG|Prezzemolo|Radicchio|Rucola|Scarole:Cassa|Zucchine:KG'],
  ['Salumi e formaggi','Le Bontà del Re','PZ','Bresaola|Capocollo Martina Franca|Ciccioli|Coppa Piacentina DOP|Gorgonzola IGP|Grattugiato|Mortadella IGP|Pancetta al pepe|Pecorino Romano DOP|Porchetta|Salame Napoli|Salsiccia|Speck|Uova (10)|Ventricina|Wurstel'],
  ['Varie','Metro','PZ','Aceto|Besciamella|Bucatini|Burro|Cannucce bar nere|Carta forno|Carta paglia 60x40|Carta stagnola|Centrini fritti|Contenitori alluminio|Ghiaccio|Granella di pistacchio Bronte|Grissini|Ketchup bustine|Latte bar con tappo|Lievito|Mais|Maionese bustine|Margarina|Mozzarella senza lattosio|Mozzarella vegana|Noci sgusciate|Nutella|Olio friggitrice|Olio girasole 5 lt|Olive denocciolate|Pane grattugiato|Panna|Patatine chips|Patatine da friggere|Patatine con buccia|Pellicola|Pepe|Peperoncino|Pinoli|Piselli|Riso|Sale|Sale depuratore|Scaglie|Semola|Stracchino|Stuzzicadenti|Taralli|Tovaglioli personale'],
@@ -1577,6 +1577,7 @@ function editArticolo(id){
       const d = {nome:$('#an').value.trim(), sezione:$('#asz').value.trim()||'Varie', fornitore:($('#af').value === '__nuovo' ? $('#afn').value : $('#af').value).trim(), unita:$('#au').value, lotto:Math.max(0, parseInt($('#alot').value)||0), conf:Math.max(0, parseInt($('#aconf').value)||0), ...($('#amano') ? {mano: $('#amano').checked} : {}), ...(() => { const v = Math.max(0, parseFloat(($('#aprz').value||'').replace(',','.'))||0), old = Number(a.prezzo)||0;
         return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:$('#arep').value};
       if(!d.nome){ toast('Inserisci il nome','err'); return; }
+      if(id && key0(a.nome) !== key0(d.nome)) d.exNomi = [...new Set([...(a.exNomi||[]), a.nome])]; /* rinominato: Aggiorna catalogo non lo ricrea */
       if(id) await db.collection('articoli').doc(id).update(d);
       else { const sedi = {}; SEDI.forEach(s => sedi[s.id] = {on:true, scorta:0});
         d.ordine = Math.max(0, ...S.articoli.map(x=>x.ordine||0)) + 1; d.sedi = sedi;
@@ -1586,11 +1587,13 @@ function editArticolo(id){
     m.querySelector('#af').onchange = e => { m.querySelector('#afn-w').style.display = e.target.value === '__nuovo' ? '' : 'none'; if(e.target.value === '__nuovo') m.querySelector('#afn').focus(); };
     const del = m.querySelector('#adel');
     if(del) del.onclick = async () => { if(!await ask(`Eliminare "${a.nome}" dal catalogo? Lo storico delle giacenze resta.`)) return;
-      await db.collection('articoli').doc(id).delete(); delete S.catPending[id]; closeModal(); toast('Articolo eliminato','ok'); };
+      await db.collection('articoli').doc(id).delete(); delete S.catPending[id];
+      try{ S.impostazioni = {...(S.impostazioni||{}), esclusi: [...new Set([...((S.impostazioni||{}).esclusi||[]), ...[a.nome, ...(a.exNomi||[])].map(n => key0(n) + (a.sedeSola ? '@' + a.sedeSola : ''))])]}; await db.collection('config').doc('impostazioni').set(S.impostazioni); }catch(e){} closeModal(); toast('Articolo eliminato','ok'); };
   });
 }
 
 /* Allinea il catalogo salvato a quello standard: aggiunge i nuovi articoli, elimina quelli tolti, imposta i multipli e le sezioni per sede */
+const key0 = s => String(s||'').trim().toLowerCase();
 async function allineaCatalogo(){
   const key = s => s.trim().toLowerCase();
   const std = []; let ord = Math.max(0, ...S.articoli.map(x=>x.ordine||0)) + 1;
@@ -1598,9 +1601,11 @@ async function allineaCatalogo(){
   std.push(...fuerteStd());
   const kk = x => key(x.nome) + (x.sedeSola ? '@' + x.sedeSola : '');
   const stdNomi = new Set(std.map(kk));
-  const dbNomi = new Set(S.articoli.map(kk));
+  /* nel database contano anche i vecchi nomi degli articoli rinominati e quelli eliminati a mano: non vengono ricreati */
+  const dbNomi = new Set([...S.articoli.flatMap(a => [a.nome, ...(a.exNomi||[])].map(n => kk({nome:n, sedeSola:a.sedeSola}))), ...((S.impostazioni||{}).esclusi||[])]);
   const nuovi = std.filter(x => !dbNomi.has(kk(x)));
-  const tolti = S.articoli.filter(a => !stdNomi.has(kk(a)));
+  /* gli articoli creati o rinominati a mano non vengono mai eliminati da Aggiorna catalogo */
+  const tolti = [];
   const ita = S.articoli.filter(a => !a.sedeSola);
   const lotti = ita.filter(a => LOTTI_SEED[a.nome] && Number(a.lotto) !== LOTTI_SEED[a.nome]);
   const confs = ita.filter(a => CONF_SEED[a.nome] && Number(a.conf) !== CONF_SEED[a.nome]);
