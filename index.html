@@ -1133,8 +1133,11 @@ async function mostraFattura(c, f, fat, foto){
     const vecchio = prezzoF({id: a.id, nome: a.nome}, f) || 0; if(vecchio && Math.abs(nuovo - vecchio) < 0.01) return;
     aggCat.push({a, vecchio, nuovo, tipo: !vecchio ? 'nuovo' : nuovo > vecchio ? 'aumento' : 'calo', sconto: scontoSparito(r.descrizione)}); });
   const aumenti = aggCat.filter(x => x.tipo === 'aumento' || x.sconto);
-  modal(`<h2 style="margin-top:0">${esc(f)} · fattura ${esc(fat.numero||'?')} del ${fat.data ? fmt(fat.data) : '?'}</h2>
-    <p>Imponibile <b>${eur(+fat.imponibile||0)}</b> · imposta ${eur(+fat.imposta||0)} · totale <b>${eur(+fat.totale||0)}</b></p>
+  const {data: dataProp, avviso: avvData} = controllaDataFatt(fat.data, c.id ? c.data : ymd(new Date()));
+  modal(`<h2 style="margin-top:0">${esc(f)} · fattura</h2>
+    ${campiFattura(fat.numero, dataProp, fat.totale)}
+    ${avvData ? `<div class="note warn">${esc(avvData)}</div>` : ''}
+    <p>Imponibile <b>${eur(+fat.imponibile||0)}</b> · imposta ${eur(+fat.imposta||0)} · totale letto <b>${eur(+fat.totale||0)}</b></p>
     ${c.id ? '' : '<p class="muted small">Fattura senza ordine: controllo solo di prezzi e conti.</p>'}<div${c.id ? '' : ' hidden'}><h3 class="h3">Confronto con l'ordine ${problemi.length ? `<span class="pill todo">${problemi.length} da controllare</span>` : '<span class="pill ok">tutto giusto</span>'}</h3>
     <div class="tblw"><table class="tbl"><thead><tr><th>Articolo</th><th>Ordinato</th><th>Arrivato</th><th>Esito</th></tr></thead><tbody>
     ${confronto.map(x => { const e = ESITI[x.esito] || ['wip', x.esito]; return `<tr><td>${esc(x.articolo||'')}${x.nota ? `<br><small class="muted">${esc(x.nota)}</small>` : ''}</td><td>${esc(x.ordinato||'–')}</td><td>${esc(x.consegnato||'–')}</td><td><span class="pill ${e[0]}">${esc(e[1])}</span></td></tr>`; }).join('')}
@@ -1162,6 +1165,7 @@ async function mostraFattura(c, f, fat, foto){
       if(navigator.share){ try{ await navigator.share({text: t}); return; }catch(err){ if(err && err.name === 'AbortError') return; } }
       navigator.clipboard.writeText(t).then(() => toast('Reclamo copiato: incollalo nella chat del fornitore','ok'), () => toast('Copia non riuscita','err')); };
     m.querySelector('#fconf').onclick = async () => {
+      { const v = leggiCampiFattura(m); if(!v) return; fat.numero = v.numero; fat.data = v.data; fat.totale = v.totale; }
       const id = `${c.sede}_${slugF(f)}_${String(fat.numero||Date.now()).replace(/[^A-Za-z0-9-]/g,'')}`;
       try{
         const gia = await db.collection('fatture').doc(id).get();
@@ -1198,15 +1202,42 @@ function fatturaLibera(sede){
   });
 }
 
+/* la lettura automatica a volte sbaglia l'anno (es. 2024 invece di 2026): se la data è lontana dall'ordine propone la stessa data nell'anno giusto */
+function controllaDataFatt(letta, rif){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(letta||'')) return {data: rif, avviso: letta ? `Data della fattura non letta bene ("${letta}"): controlla.` : 'Data della fattura non letta: controlla.'};
+  const t = d => new Date(d + 'T12:00:00').getTime(), giorni = d => Math.abs(t(d) - t(rif)) / 864e5;
+  if(giorni(letta) <= 45) return {data: letta, avviso: ''};
+  const y = +rif.slice(0,4), alt = [y-1, y, y+1].map(a => a + letta.slice(4)).filter(d => !isNaN(t(d))).sort((a,b) => giorni(a) - giorni(b))[0];
+  if(alt && giorni(alt) <= 45) return {data: alt, avviso: `Sulla fattura è stata letta la data ${fmt(letta)}, troppo lontana dall'ordine: ho messo ${fmt(alt)}. Controlla che sia giusta.`};
+  return {data: letta, avviso: `La data ${fmt(letta)} è lontana dall'ordine del ${fmt(rif)}: controlla che sia giusta.`};
+}
+const campiFattura = (numero, data, totale) => `<div style="display:flex;gap:.6rem;flex-wrap:wrap;margin:.3rem 0 .6rem">
+  <label class="small">Numero<br><input id="fnum" value="${esc(numero||'')}" style="width:9rem;padding:.3rem .4rem;font:inherit"></label>
+  <label class="small">Data<br><input id="fdata" type="date" value="${esc(data||'')}" style="padding:.3rem .4rem;font:inherit"></label>
+  <label class="small">Totale €<br><input id="ftot" inputmode="decimal" value="${totale ? String(Math.round(+totale*100)/100).replace('.',',') : ''}" style="width:7rem;padding:.3rem .4rem;font:inherit"></label></div>`;
+function leggiCampiFattura(m){
+  const numero = m.querySelector('#fnum').value.trim(), data = m.querySelector('#fdata').value, tot = +String(m.querySelector('#ftot').value).replace(/\s/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
+  if(!numero){ toast('Scrivi il numero della fattura','err'); return null; }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)){ toast('Scrivi la data della fattura','err'); return null; }
+  if(!(tot > 0)){ toast('Scrivi il totale della fattura','err'); return null; }
+  return {numero, data, totale: Math.round(tot*100)/100};
+}
 async function vediFattura(id){
   try{ const s = await db.collection('fatture').doc(id).get(); if(!s.exists){ toast('Fattura non trovata','err'); return; } const x = s.data();
     let img = ''; if(x.haFoto){ try{ const p = await db.collection('fatture_foto').doc(id).get(); if(p.exists){ const d = p.data();
       img = d.tipo === 'application/pdf' ? `<p><a class="btn" href="data:application/pdf;base64,${d.dati}" download="fattura_${esc(x.numero)}.pdf">Apri il PDF</a></p>` : `<img src="data:${d.tipo};base64,${d.dati}" alt="Fattura ${esc(x.numero)}" style="max-width:100%;border-radius:8px;margin:.5rem 0">`; } }catch(e){} }
     const pr = (x.confronto||[]).filter(r => r.esito !== 'ok');
-    modal(`<h2 style="margin-top:0">${esc(x.fornitore)} · fattura ${esc(x.numero)} del ${fmt(x.data)}</h2><p>Imponibile <b>${eur(x.imponibile)}</b> · totale <b>${eur(x.totale)}</b></p>
+    modal(`<h2 style="margin-top:0">${esc(x.fornitore)} · fattura</h2>${campiFattura(x.numero, x.data, x.totale)}<p class="small" style="margin:0 0 .6rem"><button class="btn" id="fcorr">Salva correzioni</button> <span class="muted">Se era già importata nel CDG, lì va corretta o reimportata.</span></p><p>Imponibile <b>${eur(x.imponibile)}</b> · totale <b>${eur(x.totale)}</b></p>
       ${pr.length ? `<ul>${pr.map(r => `<li><b>${esc(r.articolo)}</b>: ordinato ${esc(r.ordinato||'–')}, arrivato ${esc(r.consegnato||'–')}</li>`).join('')}</ul>` : '<p><span class="pill ok">Consegna uguale all\'ordine</span></p>'}
       ${(x.cambiPrezzo||[]).length ? `<p class="small">Prezzi cambiati: ${(x.cambiPrezzo).map(r => esc(r.descrizione)).join(', ')}</p>` : ''}${img}
       <div class="acts"><button class="btn" data-close>Chiudi</button></div>`);
+    $('#fcorr').onclick = async () => { const v = leggiCampiFattura($('#modal')); if(!v) return;
+      try{ await db.collection('fatture').doc(id).update(v);
+        if(x.ordineId){ const cs = await db.collection('conteggi').doc(x.ordineId).get(); if(cs.exists){ const fa = cs.data().fatture || {};
+          if((fa[x.fornitore]||[]).some(e => e.id === id)){ fa[x.fornitore] = fa[x.fornitore].map(e => e.id === id ? {...e, numero: v.numero, totale: v.totale} : e);
+            await db.collection('conteggi').doc(x.ordineId).update({fatture: fa}); if(S.conta && S.conta.id === x.ordineId) S.conta.fatture = fa; } } }
+        closeModal(); toast('Fattura corretta','ok'); if(S.conta && S.conta.id === x.ordineId && S.conta.stato === 'chiuso') (soloGiac(S.conta.sede) ? renderChiusoSoloGiac(S.conta) : renderChiuso());
+      }catch(err){ toast('Errore: ' + err.message, 'err'); } };
   }catch(err){ toast('Errore: ' + err.message, 'err'); }
 }
 
