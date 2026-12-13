@@ -255,7 +255,11 @@ const sedeNome = id => (SEDI.find(s => s.id === id) || {nome:id}).nome;
 const SEZ_ORD = SEED.map(s => s[0]).flatMap(s => s === 'Sanfelici' ? [s, 'Stracci'] : [s]);
 /* Reparti: ogni pizzeria fa due giacenze separate */
 const REPARTI = [{id:'pizzeria', nome:'Pizzeria'}, {id:'sala', nome:'Bar e sala'}];
-const repNome = id => id === 'mag30' ? 'Magazzino Sanfelici 3.0' : (REPARTI.find(r => r.id === id) || {nome:id}).nome;
+const repNome = id => id === 'mag30' ? 'Magazzino Sanfelici 3.0' : ([...REPARTI, ...REP_FU_LIST].find(r => r.id === id) || {nome:id}).nome;
+/* Fuerte: tre liste, fatte da tre persone diverse. Pizzeria e cucina scrivono l'ordine, bar e sala conta la giacenza */
+const REP_FU_LIST = [{id:'pizzeria', nome:'Pizzeria'}, {id:'cucina', nome:'Cucina'}, {id:'sala', nome:'Bar e sala'}];
+const REP_FU_SEZ = {pizzeria:['Latticini e salumi','Farine e dispensa','Farine Apoza'], cucina:['Dolci','Verdura e frutta','Megahielo','Mercadona','Pulizia']};
+const repFu = a => a.repFu || (REP_FU_SEZ.pizzeria.includes(a.sezione) ? 'pizzeria' : REP_FU_SEZ.cucina.includes(a.sezione) ? 'cucina' : a.reparto === 'sala' || !a.reparto ? 'sala' : 'pizzeria');
 const REP_SEZ = {'Sanfelici':'pizzeria','Stracci':'pizzeria','Verdure':'pizzeria','Salumi e formaggi':'pizzeria','Varie':'pizzeria','Senza glutine':'pizzeria'}; /* tutte le altre sezioni: sala */
 const REP_SALA_ITEMS = ['Cannucce bar nere','Latte bar con tappo','Ghiaccio'];
 const repSeed = (sez,nome) => REP_SALA_ITEMS.includes(nome) ? 'sala' : (REP_SEZ[sez] || 'sala');
@@ -315,6 +319,8 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   'Birra Ichnusa': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni']},
   'Birra gluten free': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni'], prezzo:1.70, prezzoData:'2026-11-26'},
   /* birre Mercadona: si contano le bottiglie, si comprano pack interi (Tropical da 6, Estrella e 1906 da 12) */
+  /* ghiaccio: lo gestisce il bar, a giacenza con min e max */
+  'Ghiaccio': {repFu:'sala', diretto:false, dirFu:1},
   'Birra Tropical': {unita:'Bottiglia', conf:6, ordUnita:['Pack','Pack']},
   'Estrella Galicia': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
   'Birra 1906': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
@@ -439,12 +445,12 @@ const sezInSede = (sez,sede) => !SEZ_SOLO[sede] || SEZ_SOLO[sede].includes(sez);
    e la fattura si alterna tra 2.0 e 3.0. */
 const MAG30 = {id:'mag30', nome:'Magazzino Sanfelici 3.0', sedeOspite:'gramsci', sedeScorte:'amendola', sezione:'Sanfelici', comuni:['Farina Lucia']};
 /* Fuerte: una sola lista con tutto (cucina, bar, vini), così Mammafiore arriva in un unico ordine */
-const repartiDi = sede => soloGiac(sede) ? [{id:'pizzeria', nome:'Giacenza completa'}] : sede === MAG30.sedeOspite ? [...REPARTI, {id:MAG30.id, nome:MAG30.nome}] : REPARTI;
+const repartiDi = sede => soloGiac(sede) ? REP_FU_LIST : sede === MAG30.sedeOspite ? [...REPARTI, {id:MAG30.id, nome:MAG30.nome}] : REPARTI;
 const sedeScorte = c => c.reparto === MAG30.id ? MAG30.sedeScorte : c.sede;
 const FATT = {gramsci:'TEPE (2.0)', amendola:'Viale Group (3.0)'};
 function artsPer(sede, rep, data){
   if(rep === MAG30.id) return S.articoli.filter(a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && attivo(a, MAG30.sedeScorte) && inGiorno(a,data));
-  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? rep === 'pizzeria' : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && a.sezione === MAG30.sezione));
+  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? repFu(a) === rep : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && a.sezione === MAG30.sezione));
 }
 /* "1 Torta Torta al pistacchio" → "1 Torta al pistacchio" */
 const senzaDoppio = (q, nome) => { q = q.replace(/^([\d.,]+) PZ$/, '$1'); /* "5 Mozzarella", non "5 PZ Mozzarella" */ const m = q.match(/^([\d.,]+) (\S+)$/); return m && nome.toLowerCase().startsWith(m[2].toLowerCase() + ' ') ? `${m[1]} ${nome}` : `${q} ${nome}`; };
@@ -599,10 +605,8 @@ async function openSede(sede,data){
   let snaps;
   let REPS = repartiDi(sede).filter(r => r.id !== MAG30.id || artsPer(sede, r.id, data).length);
   /* Fuerte: le vecchie liste "Bar e sala" fatte prima della lista unica restano apribili */
-  if(soloGiac(sede)) REPS = [...REPS, {id:'sala', nome:'Bar e sala (lista separata)'}];
   try{ snaps = await Promise.all(REPS.map(r => db.collection('conteggi').doc(`${sede}_${data}_${r.id}`).get())); const t = Date.now(); snaps.forEach(sn => { SNAPS[sn.id] = {t, snap: sn}; }); }
   catch(e){ main().innerHTML = `<p class="loading">Impossibile leggere le giacenze (${esc(e.message)}). Controlla la connessione e riprova.</p>`; return; }
-  if(soloGiac(sede) && !snaps[snaps.length-1].exists){ REPS = REPS.slice(0,-1); snaps = snaps.slice(0,-1); }
   if(S.view!=='sede') return;
   const blocco = r => !S.admin && data === ymd(oggiLista()) && (S.bloccoRep||{})[r] && !(snaps[REPS.findIndex(x=>x.id===r)]||{}).exists ? S.bloccoRep[r] : null;
   const blocchi = REPS.map(r => [r.id, blocco(r.id)]).filter(x => x[1]);
@@ -623,11 +627,11 @@ async function openSede(sede,data){
 }
 function statoConta(sn, sede, rep, data, altroSn){
   const gArts = artsPer(sede, rep, data).filter(a => !isDir(a));
-  if(!sn.exists) return {stato:'Da fare', cls:'todo', info: gArts.length ? `${gArts.length} articoli da contare` : soloGiac(sede) ? 'Oggi niente da contare' : 'Solo ordini, niente da contare'};
+  if(!sn.exists) return {stato:'Da fare', cls:'todo', info: gArts.length ? `${gArts.length} articoli da contare` : artsPer(sede, rep, data).length ? 'Solo ordini: scrivi quanto ordinare' : 'Oggi niente da contare'};
   const c = sn.data();
   if(c.stato==='chiuso'){ const a = altroSn && altroSn.exists ? altroSn.data() : null, m = fornitoriDaInviare(c, a), w = fornitoriInAttesa(c, a);
     const an = repNome((REPARTI.find(r => r.id !== rep) || REPARTI[0]).id);
-    return {stato: m.length ? 'Chiusa, ordini non inviati' : 'Chiusa', cls: m.length ? 'wip' : 'ok', info: soloGiac(sede) ? `${esc(c.operatore||'')}, giacenza salvata (${(c.dettaglio||[]).filter(r => typeof r.g === 'number').length} articoli)` : `${esc(c.operatore||'')}, ${(c.dettaglio||[]).filter(r=>r.ordine>0).length} articoli da ordinare${m.length ? ` · non inviati: ${m.map(esc).join(', ')}` : ''}${w.length ? ` · ${w.map(esc).join(', ')} lo manda ${an}` : ''}`}; }
+    return {stato: m.length ? 'Chiusa, ordini non inviati' : 'Chiusa', cls: m.length ? 'wip' : 'ok', info: soloGiac(sede) ? `${esc(c.operatore||'')}, ${(c.dettaglio||[]).some(r => typeof r.g === 'number') ? `giacenza salvata (${(c.dettaglio||[]).filter(r => typeof r.g === 'number').length} articoli)` : `${(c.dettaglio||[]).filter(r => r.ordine > 0).length} articoli da ordinare`}` : `${esc(c.operatore||'')}, ${(c.dettaglio||[]).filter(r=>r.ordine>0).length} articoli da ordinare${m.length ? ` · non inviati: ${m.map(esc).join(', ')}` : ''}${w.length ? ` · ${w.map(esc).join(', ')} lo manda ${an}` : ''}`}; }
   return {stato:'In corso', cls:'wip', info: gArts.length ? `${gArts.filter(a => typeof (c.righe||{})[a.id]==='number').length} di ${gArts.length} contati` : 'Ordini in compilazione'};
 }
 
@@ -1247,7 +1251,15 @@ function renderChiusoSoloGiac(c){
   S.tieniScroll = S.view === 'conta' && S.ultimoChiuso === c.id; S.ultimoChiuso = c.id;
   const det = c.dettaglio || [], cd = toDate(c.chiuso);
   const contati = det.filter(r => typeof r.g === 'number');
-  const inOrdine = det.filter(r => r.inOrdine || (r.diretto && r.ordine > 0) || (typeof r.g === 'number' && (r.ordine > 0 || isMano(r.id))));
+  const inOrd = r => r.inOrdine || (r.diretto && r.ordine > 0) || (typeof r.g === 'number' && (r.ordine > 0 || isMano(r.id)));
+  const inOrdine = det.filter(inOrd);
+  /* le altre liste dello stesso giorno (pizzeria, cucina, bar): lo stesso fornitore parte in un unico messaggio */
+  if(!c._altriT || Date.now() - c._altriT > 20000){ c._altriT = Date.now();
+    Promise.all(repartiDi(c.sede).filter(r => r.id !== c.reparto).map(r => db.collection('conteggi').doc(`${c.sede}_${c.data}_${r.id}`).get().catch(() => null)))
+      .then(sn => { c._altri = sn.filter(x => x && x.exists).map(x => ({id: x.id, ...x.data()})); if(S.conta === c) renderChiusoSoloGiac(c); }); }
+  const altriChiusi = (c._altri||[]).filter(o => o.stato === 'chiuso' && o.dettaglio);
+  const altriAperti = !c._altri ? [] : [...c._altri.filter(o => o.stato !== 'chiuso'), ...(c.data === ymd(oggiLista()) ? repartiDi(c.sede).filter(r => r.id !== c.reparto && !c._altri.some(o => o.reparto === r.id)).map(r => ({reparto: r.id})) : [])];
+  const extraDi = f => altriChiusi.flatMap(o => (o.inoltrati||{})[f] ? [] : o.dettaglio.filter(r => inOrd(r) && r.ordine > 0 && fornScelto(r) === f).map(r => ({...r, _da: o})));
   const altri = det.filter(r => !inOrdine.includes(r));
   const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unitaG||r.unita||'') : r.diretto ? 'ordine diretto' : 'non contato';
   const qtaOpts = r => { const vals = new Set([...Array(31).keys()]); if(isFraz(r.unita) || r.unita === 'Cassa') for(let v = 0.5; v < 10; v++) vals.add(v);
@@ -1270,9 +1282,10 @@ function renderChiusoSoloGiac(c){
   ${altri.length ? `<p style="margin:.5rem 0"><select class="sel" id="aggiungi"><option value="">+ aggiungi un altro articolo all'ordine…</option>${altri.map(r => `<option value="${esc(r.id)}">${esc(r.nome)} (giacenza ${esc(gTxt(r))})</option>`).join('')}</select></p>` : ''}
   ${senzaForn.length ? `<p class="note warn">Scegli il fornitore per: ${senzaForn.map(r => esc(r.nome)).join(', ')}.</p>` : ''}
   <h2 class="h2">Invia ai fornitori</h2>
+  ${altriAperti.length ? `<p class="note warn">${altriAperti.map(o => esc(repNome(o.reparto))).join(' e ')} non ${altriAperti.length > 1 ? 'hanno' : 'ha'} ancora chiuso la lista: se aspetti, gli ordini allo stesso fornitore partono in un unico messaggio.</p>` : ''}
   ${perF.length ? `<div class="ordini">${perF.map(([f,list],i) => { const fw = (c.inoltrati||{})[f]; return `<article class="ord"${fw?' style="opacity:.8"':''}><header><h3>${esc(f)}</h3>${fw ? `<span class="pill ok">Mandato alle ${oraBreve(fw)}</span>` : '<span class="pill wip">Da inoltrare</span>'}</header>
-    ${notaFineMese(c.sede,f)}<ul>${list.map(r => `<li><b>${esc(qtaTxt(r))}</b>${esc(r.nome)}</li>`).join('')}</ul>
-    ${(() => { const cp = list.filter(r => prezzoF(r,f) > 0); if(!cp.length) return ''; const tot = cp.reduce((t,r) => t + r.ordine * prezzoF(r,f), 0);
+    ${notaFineMese(c.sede,f)}<ul>${list.map(r => `<li><b>${esc(qtaTxt(r))}</b>${esc(r.nome)}</li>`).join('')}${fw ? '' : extraDi(f).map(r => `<li><b>${esc(qtaTxt(r))}</b>${esc(r.nome)} <small class="muted">${esc(repNome(r._da.reparto))}</small></li>`).join('')}</ul>
+    ${(() => { if(!fw) list = [...list, ...extraDi(f)]; const cp = list.filter(r => prezzoF(r,f) > 0); if(!cp.length) return ''; const tot = cp.reduce((t,r) => t + r.ordine * prezzoF(r,f), 0);
       return `<p class="small" style="margin:.4rem 0">Valore stimato <b>${eur(tot)}</b>${cp.length < list.length ? ` <span class="muted">(${list.length - cp.length} senza prezzo)</span>` : ''}</p>`; })()}
     <div class="ord-acts"><button class="btn primary" data-inv="${i}">${fw ? 'Inoltra di nuovo' : (telForn(c.sede,f) ? 'Manda a ' + esc(f) + ' su WhatsApp' : 'Inoltra a ' + esc(f))}</button><button class="btn" data-cp="${i}">Copia testo</button></div>
     ${(((c.fatture||{})[f]) || []).map(x => `<p class="small" style="margin:.4rem 0 0"><button class="link" data-vedifatt="${esc(x.id)}">Fattura ${esc(x.numero)} · ${eur(x.totale)}</button> ${x.problemi ? `<span class="pill todo">${x.problemi} da controllare</span>` : '<span class="pill ok">ok</span>'}</p>`).join('')}
@@ -1288,13 +1301,15 @@ function renderChiusoSoloGiac(c){
   const ag = $('#aggiungi'); if(ag) ag.onchange = () => { const r = riga(ag.value); if(!r) return; r.inOrdine = true; salva(); };
   main().onclick = async e => {
     if(e.target.closest('[data-sedeback]')){ openSede(c.sede, c.data); return; }
-    const cf = e.target.closest('[data-carfatt]'); if(cf){ const [f,list] = perF[+cf.dataset.carfatt]; caricaFattura(c, f, list); return; }
+    const cf = e.target.closest('[data-carfatt]'); if(cf){ const [f,list] = perF[+cf.dataset.carfatt]; caricaFattura(c, f, [...list, ...((c.inoltrati||{})[f] ? (altriChiusi.flatMap(o => (o.inoltrati||{})[f] === c.inoltrati[f] ? o.dettaglio.filter(r => inOrd(r) && r.ordine > 0 && fornScelto(r) === f) : [])) : extraDi(f))]); return; }
     const vf = e.target.closest('[data-vedifatt]'); if(vf){ vediFattura(vf.dataset.vedifatt); return; }
     const iv = e.target.closest('[data-inv]'), cp = e.target.closest('[data-cp]'); if(!iv && !cp) return;
-    const [f,list] = perF[+(iv||cp).dataset[iv ? 'inv' : 'cp']]; const t = testoFornitore(c,f,list);
+    const [f,list0] = perF[+(iv||cp).dataset[iv ? 'inv' : 'cp']]; const extra = (c.inoltrati||{})[f] ? [] : extraDi(f), list = [...list0, ...extra]; const t = testoFornitore(c,f,list);
     if(iv){ const fm = avvisoFineMese(c.sede, f); if(fm && !await ask(fm + ' Mandarlo lo stesso adesso?')) return; }
     if(cp){ navigator.clipboard.writeText(t).then(()=>toast('Testo copiato','ok'),()=>toast('Copia non riuscita','err')); return; }
-    const segna = async () => { c.inoltrati = {...(c.inoltrati||{}), [f]: new Date().toISOString()}; try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){} if(S.conta === c) renderChiusoSoloGiac(c); };
+    const segna = async () => { const ora = new Date().toISOString(); c.inoltrati = {...(c.inoltrati||{}), [f]: ora}; try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){}
+      for(const o of [...new Set(extra.map(r => r._da))]){ o.inoltrati = {...(o.inoltrati||{}), [f]: ora}; try{ await db.collection('conteggi').doc(o.id).update({inoltrati: o.inoltrati}); }catch(err){} }
+      if(S.conta === c) renderChiusoSoloGiac(c); };
     const tel = telForn(c.sede, f); if(tel){ apriChatForn(tel, t); await segna(); return; }
     if(navigator.share){ try{ await navigator.share({text: t}); await segna(); return; }catch(err){ if(err && err.name === 'AbortError') return; } }
     await segna(); location.href = 'https://wa.me/?text=' + encodeURIComponent(t); };
@@ -1395,16 +1410,19 @@ function renderContaScelta(){
 /* ============ ADMIN: STORICO ============ */
 /* Consuntivo del mese: cosa è stato ordinato (quantità e valore ai prezzi del catalogo), storico degli ordini e confronto con le fatture */
 async function renderConsuntivo(){
-  const sede = S.csSede || (SEDI.some(s => s.id === 'fuerte') ? 'fuerte' : sedeAttiva()), tipo = S.csTipo || 'dir';
+  const sede = S.csSede || (SEDI.some(s => s.id === 'fuerte') ? 'fuerte' : sedeAttiva()), tipo = S.csTipo || 'dir', rep = S.csRep || '';
+  const repList = soloGiac(sede) ? REP_FU_LIST : REPARTI;
   const oggi = ymd(new Date()), mese = S.csMese || oggi.slice(0,7);
   view('consuntivo', `<div class="vhead"><h1>Consuntivo</h1><select id="css" class="sel">${SEDI.map(s=>`<option value="${s.id}"${s.id===sede?' selected':''}>${esc(s.nome)}</option>`).join('')}</select>
     <select id="csm" class="sel"></select>
     <select id="cst" class="sel"><option value="dir"${tipo==='dir'?' selected':''}>Ordini diretti (pizzeria e cucina)</option><option value="tutti"${tipo==='tutti'?' selected':''}>Tutti gli ordini</option></select>
+    <select id="csr" class="sel"><option value="">Tutti i reparti</option>${repList.map(r => `<option value="${r.id}"${r.id===rep?' selected':''}>${esc(r.nome)}</option>`).join('')}</select>
     <button class="btn" id="cscsv">Esporta Excel</button></div>
     <p class="muted small">Quanto è stato ordinato nel mese, dalle liste chiuse (con le tue correzioni), valorizzato ai prezzi del catalogo. Dove si scrive solo l'ordine, l'ordinato è il consumo del mese: non tiene conto di quello che resta in magazzino a fine mese.</p>
     <div id="csb"><p class="loading">Caricamento…</p></div>`);
   $('#css').onchange = e => { S.csSede = e.target.value; renderConsuntivo(); };
   $('#cst').onchange = e => { S.csTipo = e.target.value; renderConsuntivo(); };
+  $('#csr').onchange = e => { S.csRep = e.target.value; renderConsuntivo(); };
   const qs = await storicoSede(sede); if(S.view !== 'consuntivo') return;
   const liste = qs.docs.map(d => d.data()).filter(d => d.stato === 'chiuso' && d.dettaglio);
   const mesi = [...new Set([oggi.slice(0,7), ...liste.map(d => d.data.slice(0,7))])].sort().reverse();
@@ -1412,7 +1430,9 @@ async function renderConsuntivo(){
   $('#csm').innerHTML = mesi.map(m => `<option value="${m}"${m===mese?' selected':''}>${nomeMese(m)}</option>`).join('');
   $('#csm').onchange = e => { S.csMese = e.target.value; renderConsuntivo(); };
   const fornDi = r => soloGiac(sede) ? (fornScelto(r) || r.fornitore || '') : (r.fornitore || '');
-  const righeDi = d => d.dettaglio.filter(r => r.ordine > 0 && (tipo === 'tutti' || r.diretto));
+  /* reparto della riga: a Fuerte dall'articolo (vale anche per le vecchie liste uniche), in Italia dalla lista */
+  const repRiga = (r, d) => soloGiac(sede) ? repFu(S.articoli.find(x => x.id === r.id) || {sezione: r.sezione}) : d.reparto;
+  const righeDi = d => d.dettaglio.filter(r => r.ordine > 0 && (tipo === 'tutti' || r.diretto) && (!rep || repRiga(r, d) === rep));
   const somma = m => { const acc = {}; liste.filter(d => d.data.startsWith(m)).forEach(d => righeDi(d).forEach(r => {
       const f = fornDi(r), p = prezzoF(r, f) || 0, k = r.id || r.nome;
       const x = acc[k] = acc[k] || {nome: r.nome, sezione: r.sezione || '', unita: r.unita || '', qta: 0, volte: 0, valore: 0, senzaPrezzo: false, forn: new Set()};
@@ -1665,14 +1685,14 @@ function editArticolo(id){
     <label class="fld">Cartone da: l'ordine si arrotonda a cartoni interi (es. 12 = si ordina 12, 24, 36…; vuoto = pezzi singoli)<input id="aconf" inputmode="numeric" value="${a.conf>1?a.conf:''}"></label>
     <label class="fld">Prezzo per unità di conteggio (€, solo per te: serve a stimare il valore dell'ordine)${a.prezzoData?` <small class="muted">aggiornato il ${fmt(a.prezzoData)}</small>`:''}<input id="aprz" inputmode="decimal" value="${a.prezzo>0?String(a.prezzo).replace('.',','):''}"></label>
     ${a.sedeSola ? `<label class="fld" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="amano" ${a.mano?'checked':''} style="width:auto"> Quantità a scelta mia (freschi): niente ordine automatico, la scrivo io guardando la giacenza</label>` : ''}
-    <label class="fld">Reparto<select id="arep">${REPARTI.map(r=>`<option value="${r.id}"${r.id===(id?repDi(a):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
+    <label class="fld">Reparto<select id="arep">${(a.sedeSola && soloGiac(a.sedeSola) ? REP_FU_LIST : REPARTI).map(r=>`<option value="${r.id}"${r.id===(id?(a.sedeSola && soloGiac(a.sedeSola) ? repFu(a) : repDi(a)):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
     <label class="chk" style="margin-bottom:1rem"><input type="checkbox" id="adir"${a.diretto?' checked':''}> Ordine diretto: il personale scrive quanto ordinare, senza giacenza</label>
     <datalist id="dl-sez">${sezs.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <datalist id="dl-forn">${forns.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div class="acts">${id?'<button class="btn danger" id="adel">Elimina</button>':''}<span class="sp"></span><button class="btn" data-close>Annulla</button><button class="btn primary" id="asave">Salva</button></div>`, m => {
     m.querySelector('#asave').onclick = async () => {
       const d = {nome:$('#an').value.trim(), sezione:$('#asz').value.trim()||'Varie', fornitore:($('#af').value === '__nuovo' ? $('#afn').value : $('#af').value).trim(), unita:$('#au').value, lotto:Math.max(0, parseInt($('#alot').value)||0), conf:Math.max(0, parseInt($('#aconf').value)||0), ...($('#amano') ? {mano: $('#amano').checked} : {}), ...(() => { const v = Math.max(0, parseFloat(($('#aprz').value||'').replace(',','.'))||0), old = Number(a.prezzo)||0;
-        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:$('#arep').value};
+        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:$('#arep').value === 'cucina' ? 'pizzeria' : $('#arep').value, ...(a.sedeSola && soloGiac(a.sedeSola) ? {repFu: $('#arep').value} : {})};
       if(!d.nome){ toast('Inserisci il nome','err'); return; }
       if(id && key0(a.nome) !== key0(d.nome)) d.exNomi = [...new Set([...(a.exNomi||[]), a.nome])]; /* rinominato: Aggiorna catalogo non lo ricrea */
       if(id) await db.collection('articoli').doc(id).update(d);
