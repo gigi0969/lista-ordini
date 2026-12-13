@@ -259,7 +259,12 @@ const repNome = id => id === 'mag30' ? 'Magazzino Sanfelici 3.0' : ([...REPARTI,
 /* Fuerte: tre liste, fatte da tre persone diverse. Pizzeria e cucina scrivono l'ordine, bar e sala conta la giacenza */
 const REP_FU_LIST = [{id:'pizzeria', nome:'Pizzeria'}, {id:'cucina', nome:'Cucina'}, {id:'sala', nome:'Bar e sala'}];
 const REP_FU_SEZ = {pizzeria:['Latticini e salumi','Farine e dispensa','Farine Apoza'], cucina:['Dolci','Verdura e frutta','Megahielo','Mercadona','Pulizia']};
-const repFu = a => a.repFu || (REP_FU_SEZ.pizzeria.includes(a.sezione) ? 'pizzeria' : REP_FU_SEZ.cucina.includes(a.sezione) ? 'cucina' : a.reparto === 'sala' || !a.reparto ? 'sala' : 'pizzeria');
+/* sezioni che ordinano sia la pizzeria sia la cucina: ognuno scrive il suo, al fornitore parte la somma */
+const SEZ_FU_COMUNI = ['Verdura e frutta'];
+const repFu = a => a.repFu === 'entrambi' ? 'pizzeria' : a.repFu || (REP_FU_SEZ.pizzeria.includes(a.sezione) ? 'pizzeria' : REP_FU_SEZ.cucina.includes(a.sezione) ? 'cucina' : a.reparto === 'sala' || !a.reparto ? 'sala' : 'pizzeria');
+const repsFu = a => a.repFu === 'entrambi' || (!a.repFu && SEZ_FU_COMUNI.includes(a.sezione)) ? ['pizzeria','cucina'] : [repFu(a)];
+/* stesso articolo da due liste: una riga sola con la somma */
+const unisciRighe = list => { const m = new Map(); list.forEach(r => { const k = r.id || r.nome, x = m.get(k); if(x) x.ordine += r.ordine; else m.set(k, {...r}); }); return [...m.values()]; };
 const REP_SEZ = {'Sanfelici':'pizzeria','Stracci':'pizzeria','Verdure':'pizzeria','Salumi e formaggi':'pizzeria','Varie':'pizzeria','Senza glutine':'pizzeria'}; /* tutte le altre sezioni: sala */
 const REP_SALA_ITEMS = ['Cannucce bar nere','Latte bar con tappo','Ghiaccio'];
 const repSeed = (sez,nome) => REP_SALA_ITEMS.includes(nome) ? 'sala' : (REP_SEZ[sez] || 'sala');
@@ -283,7 +288,7 @@ const FUERTE_SEED = [
   ['Farine e dispensa','Mammafiore','PZ','pizzeria',TRIO,'Farina Caputo::2.5:4|Spolverina::0.5:1|Pelati Gustarosso::7:11|Pelati Bellitalia|Piennolo|Acciughe::0.5:2|Tonno::0.5:1.5|Capperi::0.5:1|Carciofi::0.5:1|Friarielli::0.5:1|Funghi champignon::0.5:2|Funghi porcini::0.5:2|Olive denocciolate::0.5:2|Crema tartufata::2:12|Crema di zucca::1:14|Crema cacio e pepe::1:5|Pesto di pistacchio|Granella di pistacchio::0.5:1|Origano::0.5:1|Peperoncino|Aceto glassa::0.5:2|Taralli::0.5:1|Crocchette::0.5:1.2|Cuoppo::0.5:1|Box pizza::0.5:1|Caffè::0.5:2|Decaffeinato::0.5:1'],
   ['Farine Apoza','Apoza','PZ','pizzeria',[],'Farina Lucia|Farina Tipo 1::0.5:1|Pizza Plus::1:11'],
   ['Dolci','Mammafiore','PZ','pizzeria',TRIO,'Babà al rum::1:7|Brownie::0.5:4|Caprese:Fetta:4:4|Pastiera:Fetta:4:4|Tiramisù:Fetta:4:4|Torta al pistacchio:Fetta:4:4|Torta della nonna:Fetta:4:4|Crema di pistacchio'],
-  ['Verdura e frutta','Carmur','PZ','pizzeria',[],'Basilico:Cassa:0.5:1|Rucola:Borsa:0.5:1.5|Melanzane:KG:2:4|Peperoni:KG:3:5|Zucchine:KG:2:5|Carote:KG:3:8|Cipolla rossa:KG:2:6|Insalata cogollos:PZ:2:3|Pepino::0.5:2|Pomodorini:KG:0.5:1|Pomodoro grande:KG:3:6|Limoni::2:9|Lime::1:5|Erba buena::0.5:1|Mele::2:5|Pere::2:5|Arance::4:10'],
+  ['Verdura e frutta','Carmur','PZ','pizzeria',[],'Basilico:Cassa:0.5:1|Rucola:Borsa:0.5:1.5|Melanzane:KG:2:4|Peperoni:KG:3:5|Zucchine:KG:2:5|Carote:KG:3:8|Cipolla rossa:KG:2:6|Insalata cogollos:PZ:2:3|Pepino::0.5:2|Pomodorini:KG:0.5:1|Pomodoro grande:KG:3:6|Limoni::2:9|Lime::1:5|Erba buena::0.5:1|Mele::2:5|Pere::2:5|Arance::4:10|Patate:KG|Aglio:KG'],
   ['Megahielo','Megahielo','PZ','pizzeria',[],'Ghiaccio:Sacco:5:15|Patatine:Busta:2:4'],
   ['Liquori e vini HGR','HGR','Bottiglia','sala',['SDM Food','Mammafiore','Comit'],'Amaro Ramazzotti::1|Aperol::2|Rhum Arehucas bianco::1|Rhum Arehucas rosso::1|Batida de coco::1|Baileys::2|Amaro del Capo::1|Brandy 103::1|Campari::1|Cynar::1|Disaronno::1|Fernet Branca::1|Gin Gordon\'s::1|Gin Tanqueray::1|Granatina::1|Grappa morbida::1|Grappa secca::1|Whisky Haig::1|Jägermeister::1|Liquirizia::1|Martini bianco::1|Martini rosso::1|Montenegro::1|Nocino::1|Passito|Rhum Miel::2|Sambuca::1|Vodka::1|Sangria::3|Prosecco Provetto::6|Vino rosato::6|Vino blanco spagnolo::6|Vino tinto spagnolo::6|Latte:PZ:2:4'],
   ['Vini e birre Mammafiore','Mammafiore','Bottiglia','sala',[],'Limoncino::0.5:1|Prosecco Conca d\'Oro|Chardonnay 1,5 lt::3:6|Chardonnay 0,75 lt::5:10|Montepulciano 1,5 lt::3:7|Montepulciano 0,75 lt::5:6|Birra Ichnusa:Cassa:1:20|Birra gluten free:Cassa'],
@@ -319,19 +324,22 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   'Birra Ichnusa': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni']},
   'Birra gluten free': {unita:'Bottiglia', conf:24, ordUnita:['Cartone','Cartoni'], prezzo:1.70, prezzoData:'2026-11-26'},
   /* birre Mercadona: si contano le bottiglie, si comprano pack interi (Tropical da 6, Estrella e 1906 da 12) */
+  /* verdura e frutta divise per reparto: pizzeria e cucina scrivono l'ordine, la frutta del bar va a giacenza */
+  'Basilico': {repFu:'pizzeria'}, 'Rucola': {repFu:'pizzeria'}, 'Pomodorini': {repFu:'pizzeria', prezzo:4.70, prezzoData:'2026-11-23'}, 'Patate': {repFu:'pizzeria'}, 'Cipolla rossa': {repFu:'pizzeria'}, 'Aglio': {repFu:'pizzeria'},
+  'Insalata cogollos': {repFu:'cucina'}, 'Pomodoro grande': {repFu:'cucina'}, 'Pepino': {repFu:'cucina'}, 'Carote': {repFu:'cucina'},
+  'Limoni': {repFu:'sala', diretto:false}, 'Lime': {repFu:'sala', diretto:false}, 'Pere': {repFu:'sala', diretto:false}, 'Mele': {repFu:'sala', diretto:false}, 'Erba buena': {repFu:'sala', diretto:false}, 'Arance': {repFu:'sala', diretto:false},
   /* ghiaccio: lo gestisce il bar, a giacenza con min e max */
   'Ghiaccio': {repFu:'sala', diretto:false, dirFu:1},
   'Birra Tropical': {unita:'Bottiglia', conf:6, ordUnita:['Pack','Pack']},
   'Estrella Galicia': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
   'Birra 1906': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
-  /* verdure Carmur: si contano i pezzi, sotto 3 pezzi si ordina 1 kg (min 3 messo solo alla prima conversione, poi lo decidi tu) */
-  'Melanzane': {unita:'KG', lotto:0, ordKg:false},
-  'Peperoni': {unita:'KG', lotto:0, ordKg:false, prezzo:3.40, prezzoData:'2026-11-23'},
-  'Zucchine': {unita:'KG', lotto:0, ordKg:false, prezzo:3.10, prezzoData:'2026-11-23'},
+  /* verdure Carmur a kg, ordine diretto della pizzeria */
+  'Melanzane': {repFu:'pizzeria', unita:'KG', lotto:0, ordKg:false},
+  'Peperoni': {repFu:'pizzeria', unita:'KG', lotto:0, ordKg:false, prezzo:3.40, prezzoData:'2026-11-23'},
+  'Zucchine': {repFu:'pizzeria', unita:'KG', lotto:0, ordKg:false, prezzo:3.10, prezzoData:'2026-11-23'},
   /* Carmur 23/11/2026: prezzi cambiati */
   /* patatine contate a buste da 2,5 kg: nell'ordine anche i kg */
-  'Patatine': {unita:'Busta', conf:0, kgUnita:2.5, prezzo:4.60, prezzoData:'2026-11-24'},
-  'Pomodorini': {prezzo:4.70, prezzoData:'2026-11-23'}};
+  'Patatine': {unita:'Busta', conf:0, kgUnita:2.5, prezzo:4.60, prezzoData:'2026-11-24'}};
 /* Carmur (fatture 03/11 e 20/11/2026), al kg o al pezzo */
 /* Coca-Cola EP fattura 2730289230 del 15/11/2026: netto sconti a cassa, cauzione cassa+vuoti (7,50) esclusa */
 Object.assign(PREZZI_FUERTE, {'Nestea limón':20.27 /* Fuze limón vetro 30 cl x24 */, 'Nestea mango':19.91 /* Fuze mango-piña x24 */,
@@ -450,7 +458,7 @@ const sedeScorte = c => c.reparto === MAG30.id ? MAG30.sedeScorte : c.sede;
 const FATT = {gramsci:'TEPE (2.0)', amendola:'Viale Group (3.0)'};
 function artsPer(sede, rep, data){
   if(rep === MAG30.id) return S.articoli.filter(a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && attivo(a, MAG30.sedeScorte) && inGiorno(a,data));
-  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? repFu(a) === rep : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && a.sezione === MAG30.sezione));
+  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? repsFu(a).includes(rep) : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && a.sezione === MAG30.sezione));
 }
 /* "1 Torta Torta al pistacchio" → "1 Torta al pistacchio" */
 const senzaDoppio = (q, nome) => { q = q.replace(/^([\d.,]+) PZ$/, '$1'); /* "5 Mozzarella", non "5 PZ Mozzarella" */ const m = q.match(/^([\d.,]+) (\S+)$/); return m && nome.toLowerCase().startsWith(m[2].toLowerCase() + ' ') ? `${m[1]} ${nome}` : `${q} ${nome}`; };
@@ -650,7 +658,7 @@ async function caricaAbituali(sede, rep, data){
     const qs = await storicoSede(sede);
     const liste = qs.docs.map(d=>d.data()).filter(d => d.stato==='chiuso' && d.reparto===rep && d.data < data && d.dettaglio).sort((a,b)=>b.data.localeCompare(a.data)).slice(0,8);
     const acc = {};
-    liste.forEach(l => l.dettaglio.forEach(r => { if(r.ordine > 0){ (acc[r.id] = acc[r.id] || []).push(r.ordine); } }));
+    liste.forEach(l => l.dettaglio.forEach(r => { if(r.ordine > 0){ const ar = S.articoli.find(x => x.id === r.id); (acc[r.id] = acc[r.id] || []).push(r.ordine / ((r.diretto && ar && dirConf(ar)) || 1)); } }));
     Object.entries(acc).forEach(([id,v]) => { if(v.length >= 2) S.abituali[id] = r1(avg(v)); });
   }catch(e){}
 }
@@ -690,13 +698,16 @@ async function openConta(sede,data,rep){
   S.conta.stato === 'chiuso' ? renderChiuso() : renderConta();
 }
 
+/* Fuerte, ordine diretto di articoli a cartone (pelati, provola, bufala, babà): si scrivono i cartoni, non i pezzi */
+const dirConf = a => isDir(a) && a.sedeSola && Number(a.conf) > 1 && Array.isArray(a.ordUnita) ? Number(a.conf) : 0;
+const uDir = a => dirConf(a) ? a.ordUnita[0] : a.unita;
 function rowHtml(a,v){
   const done = typeof v === 'number';
   const t = isDir(a) && S.abituali ? S.abituali[a.id] : 0, an = insolito(a,v);
   return `<div class="row${done?' done':''}${an?' anom':''}" data-id="${a.id}" data-n="${esc(a.nome.toLowerCase())}"${isDir(a)?' data-dir':''}>
-    <div class="r-name">${esc(a.nome)}<small>${esc(fornLabel(a))}</small>${t ? `<span class="tip">${an?'Insolito: di solito':'Di solito'} ${fmtN(t)} ${esc(a.unita||'')}</span>` : ''}</div>
+    <div class="r-name">${esc(a.nome)}<small>${esc(fornLabel(a))}${dirConf(a) ? ` · ${esc(a.ordUnita[0].toLowerCase())} da ${dirConf(a)}` : ''}</small>${t ? `<span class="tip">${an?'Insolito: di solito':'Di solito'} ${fmtN(t)} ${esc(uDir(a)||'')}</span>` : ''}</div>
     <div class="stepper"><button type="button" data-act="-" aria-label="Meno">−</button><input inputmode="decimal" autocomplete="off" value="${done?fmtN(v):''}" aria-label="${isDir(a)?'Da ordinare':'Giacenza'} ${esc(a.nome)}"><button type="button" data-act="+" aria-label="Più">+</button></div>
-    <span class="u">${esc(a.unita||'')}</span></div>`;
+    <span class="u">${esc(uDir(a)||'')}</span></div>`;
 }
 
 function renderConta(){
@@ -762,7 +773,7 @@ function footSezione(sec, completa, mancano, compilati){
 
 function righeOrdine(c, list){
   return list.map(a => { const base = {id:a.id, nome:a.nome, unita:a.unita||'', sezione:a.sezione||'', fornitore:a.fornitore||''};
-    if(isDir(a)){ const q = c.righe[a.id]; return {...base, g:null, scorta:0, ordine: q > 0 ? q : 0, diretto:true}; }
+    if(isDir(a)){ const q = c.righe[a.id]; return {...base, g:null, scorta:0, ordine: q > 0 ? q * (dirConf(a) || 1) : 0, diretto:true}; }
     const g = typeof c.righe[a.id] === 'number' ? c.righe[a.id] : null, sc = scortaDi(a,sedeScorte(c)), mx = maxDi(a,sedeScorte(c));
     const o = calcOrdine(sc,g,a.unita,mx,Number(a.lotto)||0,Number(a.conf)||0);
     /* contato a pezzi, ordinato a kg (verdure Carmur) */
@@ -1076,7 +1087,11 @@ function renderChiuso(){
 /* fornitore già scelto nella tendina: Mammafiore, tranne questi che di solito prendi da Comit (si può sempre cambiare) */
 const DEFAULT_COMIT = ['Cotto','Mozzarella','Torta al pistacchio','Bufala','Burrata','Funghi champignon','Crema di zucca','Pesto di pistacchio','Granella di pistacchio'];
 const fornScelto = r => { const art = S.articoli.find(x => x.id === r.id); const alt = art && (art.alt||[]).length;
-  return alt ? (r.fornScelto || (DEFAULT_COMIT.includes(r.nome) ? 'Comit' : art.fornitore) || '') : (r.fornitore || ''); };
+  return alt ? (r.fornScelto || (FISSI_COMIT.includes(r.nome) ? 'Comit' : piuEconomico(r, art)) || '') : (r.fornitore || ''); };
+/* senza scelta tua: il fornitore col prezzo più basso (se almeno due hanno il prezzo, altrimenti quello abituale); mozzarella e burrata sempre da Comit */
+const FISSI_COMIT = ['Mozzarella','Burrata'];
+const piuEconomico = (r, art) => { const p = [art.fornitore, ...(art.alt||[])].map(f => [f, prezzoF(r, f) || 0]).filter(x => x[1] > 0).sort((a,b) => a[1] - b[1]);
+  return p.length >= 2 ? p[0][0] : (DEFAULT_COMIT.includes(r.nome) ? 'Comit' : art.fornitore); /* confronta solo se almeno due fornitori hanno il prezzo */ };
 const fornOpzioni = r => { const art = S.articoli.find(x => x.id === r.id); return art && (art.alt||[]).length ? [art.fornitore, ...art.alt] : [r.fornitore]; };
 /* ============ FATTURE FUERTE: foto → lettura automatica → confronto con l'ordine (solo admin) ============ */
 const FATTURA_API = DEMO ? 'https://lista-ordini-five.vercel.app/api/fattura' : '/api/fattura';
@@ -1301,10 +1316,10 @@ function renderChiusoSoloGiac(c){
   const ag = $('#aggiungi'); if(ag) ag.onchange = () => { const r = riga(ag.value); if(!r) return; r.inOrdine = true; salva(); };
   main().onclick = async e => {
     if(e.target.closest('[data-sedeback]')){ openSede(c.sede, c.data); return; }
-    const cf = e.target.closest('[data-carfatt]'); if(cf){ const [f,list] = perF[+cf.dataset.carfatt]; caricaFattura(c, f, [...list, ...((c.inoltrati||{})[f] ? (altriChiusi.flatMap(o => (o.inoltrati||{})[f] === c.inoltrati[f] ? o.dettaglio.filter(r => inOrd(r) && r.ordine > 0 && fornScelto(r) === f) : [])) : extraDi(f))]); return; }
+    const cf = e.target.closest('[data-carfatt]'); if(cf){ const [f,list] = perF[+cf.dataset.carfatt]; caricaFattura(c, f, unisciRighe([...list, ...((c.inoltrati||{})[f] ? (altriChiusi.flatMap(o => (o.inoltrati||{})[f] === c.inoltrati[f] ? o.dettaglio.filter(r => inOrd(r) && r.ordine > 0 && fornScelto(r) === f) : [])) : extraDi(f))])); return; }
     const vf = e.target.closest('[data-vedifatt]'); if(vf){ vediFattura(vf.dataset.vedifatt); return; }
     const iv = e.target.closest('[data-inv]'), cp = e.target.closest('[data-cp]'); if(!iv && !cp) return;
-    const [f,list0] = perF[+(iv||cp).dataset[iv ? 'inv' : 'cp']]; const extra = (c.inoltrati||{})[f] ? [] : extraDi(f), list = [...list0, ...extra]; const t = testoFornitore(c,f,list);
+    const [f,list0] = perF[+(iv||cp).dataset[iv ? 'inv' : 'cp']]; const extra = (c.inoltrati||{})[f] ? [] : extraDi(f), list = unisciRighe([...list0, ...extra]); const t = testoFornitore(c,f,list);
     if(iv){ const fm = avvisoFineMese(c.sede, f); if(fm && !await ask(fm + ' Mandarlo lo stesso adesso?')) return; }
     if(cp){ navigator.clipboard.writeText(t).then(()=>toast('Testo copiato','ok'),()=>toast('Copia non riuscita','err')); return; }
     const segna = async () => { const ora = new Date().toISOString(); c.inoltrati = {...(c.inoltrati||{}), [f]: ora}; try{ await db.collection('conteggi').doc(c.id).update({inoltrati: c.inoltrati}); }catch(err){}
@@ -1431,7 +1446,7 @@ async function renderConsuntivo(){
   $('#csm').onchange = e => { S.csMese = e.target.value; renderConsuntivo(); };
   const fornDi = r => soloGiac(sede) ? (fornScelto(r) || r.fornitore || '') : (r.fornitore || '');
   /* reparto della riga: a Fuerte dall'articolo (vale anche per le vecchie liste uniche), in Italia dalla lista */
-  const repRiga = (r, d) => soloGiac(sede) ? repFu(S.articoli.find(x => x.id === r.id) || {sezione: r.sezione}) : d.reparto;
+  const repRiga = (r, d) => { if(!soloGiac(sede)) return d.reparto; const rs = repsFu(S.articoli.find(x => x.id === r.id) || {sezione: r.sezione}); return rs.includes(d.reparto) ? d.reparto : rs[0]; };
   const righeDi = d => d.dettaglio.filter(r => r.ordine > 0 && (tipo === 'tutti' || r.diretto) && (!rep || repRiga(r, d) === rep));
   const somma = m => { const acc = {}; liste.filter(d => d.data.startsWith(m)).forEach(d => righeDi(d).forEach(r => {
       const f = fornDi(r), p = prezzoF(r, f) || 0, k = r.id || r.nome;
@@ -1685,14 +1700,14 @@ function editArticolo(id){
     <label class="fld">Cartone da: l'ordine si arrotonda a cartoni interi (es. 12 = si ordina 12, 24, 36…; vuoto = pezzi singoli)<input id="aconf" inputmode="numeric" value="${a.conf>1?a.conf:''}"></label>
     <label class="fld">Prezzo per unità di conteggio (€, solo per te: serve a stimare il valore dell'ordine)${a.prezzoData?` <small class="muted">aggiornato il ${fmt(a.prezzoData)}</small>`:''}<input id="aprz" inputmode="decimal" value="${a.prezzo>0?String(a.prezzo).replace('.',','):''}"></label>
     ${a.sedeSola ? `<label class="fld" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="amano" ${a.mano?'checked':''} style="width:auto"> Quantità a scelta mia (freschi): niente ordine automatico, la scrivo io guardando la giacenza</label>` : ''}
-    <label class="fld">Reparto<select id="arep">${(a.sedeSola && soloGiac(a.sedeSola) ? REP_FU_LIST : REPARTI).map(r=>`<option value="${r.id}"${r.id===(id?(a.sedeSola && soloGiac(a.sedeSola) ? repFu(a) : repDi(a)):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
+    <label class="fld">Reparto<select id="arep">${(a.sedeSola && soloGiac(a.sedeSola) ? [...REP_FU_LIST, {id:'entrambi', nome:'Pizzeria e cucina'}] : REPARTI).map(r=>`<option value="${r.id}"${r.id===(id?(a.sedeSola && soloGiac(a.sedeSola) ? (repsFu(a).length > 1 ? 'entrambi' : repFu(a)) : repDi(a)):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
     <label class="chk" style="margin-bottom:1rem"><input type="checkbox" id="adir"${a.diretto?' checked':''}> Ordine diretto: il personale scrive quanto ordinare, senza giacenza</label>
     <datalist id="dl-sez">${sezs.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <datalist id="dl-forn">${forns.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div class="acts">${id?'<button class="btn danger" id="adel">Elimina</button>':''}<span class="sp"></span><button class="btn" data-close>Annulla</button><button class="btn primary" id="asave">Salva</button></div>`, m => {
     m.querySelector('#asave').onclick = async () => {
       const d = {nome:$('#an').value.trim(), sezione:$('#asz').value.trim()||'Varie', fornitore:($('#af').value === '__nuovo' ? $('#afn').value : $('#af').value).trim(), unita:$('#au').value, lotto:Math.max(0, parseInt($('#alot').value)||0), conf:Math.max(0, parseInt($('#aconf').value)||0), ...($('#amano') ? {mano: $('#amano').checked} : {}), ...(() => { const v = Math.max(0, parseFloat(($('#aprz').value||'').replace(',','.'))||0), old = Number(a.prezzo)||0;
-        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:$('#arep').value === 'cucina' ? 'pizzeria' : $('#arep').value, ...(a.sedeSola && soloGiac(a.sedeSola) ? {repFu: $('#arep').value} : {})};
+        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:['cucina','entrambi'].includes($('#arep').value) ? 'pizzeria' : $('#arep').value, ...(a.sedeSola && soloGiac(a.sedeSola) ? {repFu: $('#arep').value} : {})};
       if(!d.nome){ toast('Inserisci il nome','err'); return; }
       if(id && key0(a.nome) !== key0(d.nome)) d.exNomi = [...new Set([...(a.exNomi||[]), a.nome])]; /* rinominato: Aggiorna catalogo non lo ricrea */
       if(id) await db.collection('articoli').doc(id).update(d);
