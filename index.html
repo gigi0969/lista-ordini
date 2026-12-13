@@ -493,7 +493,11 @@ const isDir = a => !!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ
 /* Fornitori a consegna programmata (non ogni settimana): compaiono solo nella lista che precede la prossima consegna, impostata dal titolare */
 const FORNITORI_PROGRAMMATI = ['Sal De Riso'];
 /* Le liste si possono fare in qualsiasi giorno. Dopo mezzanotte (fino alle 6) la lista vale ancora per il giorno prima. */
-function oggiLista(){ const x = new Date(Date.now() - 6*3600*1000); x.setHours(12,0,0,0); return x; }
+/* fino alle 6 del mattino conta il giorno prima. Pizzerie in SABATO_SERA: dal sabato a quell'ora la lista conta già come domenica (con Sanfelici) */
+const SABATO_SERA = {formigine: 18};
+function oggiLista(sede){ const n = new Date(), x = new Date(n.getTime() - 6*3600*1000), h = SABATO_SERA[sede || S.sede];
+  if(h != null && ((n.getDay() === 6 && n.getHours() >= h) || (n.getDay() === 0 && n.getHours() < 6))){ x.setTime(n.getTime()); if(n.getDay() === 6) x.setDate(x.getDate() + 1); }
+  x.setHours(12,0,0,0); return x; }
 const addGiorni = (ds,n) => { const d = new Date(ds+'T12:00:00'); d.setDate(d.getDate()+n); return ymd(d); };
 /* Sal De Riso: compare nelle liste dei 7 giorni prima della consegna, finché non è stato ordinato */
 const finestraProg = d => [addGiorni(d,-7), addGiorni(d,-1)];
@@ -593,7 +597,7 @@ function shell(){
 }
 async function route(){
   if(S.admin){ go(S.tab); return; }
-  const oggi = ymd(oggiLista()); let data = oggi;
+  const oggi = ymd(oggiLista(S.sede)); let data = oggi;
   try{ const qs = await db.collection('conteggi').where('sede','==',S.sede).get();
     const aperte = qs.docs.map(d=>d.data()).filter(d => d.stato !== 'chiuso' && d.data < oggi && d.data >= addGiorni(oggi,-7)
       /* blocca solo se la lista vecchia contiene davvero qualcosa: aperta per sbaglio o solo col nome non conta */
@@ -625,15 +629,15 @@ async function openSede(sede,data){
   try{ snaps = await Promise.all(REPS.map(r => db.collection('conteggi').doc(`${sede}_${data}_${r.id}`).get())); const t = Date.now(); snaps.forEach(sn => { SNAPS[sn.id] = {t, snap: sn}; }); }
   catch(e){ main().innerHTML = `<p class="loading">Impossibile leggere le giacenze (${esc(e.message)}). Controlla la connessione e riprova.</p>`; return; }
   if(S.view!=='sede') return;
-  const blocco = r => !S.admin && data === ymd(oggiLista()) && (S.bloccoRep||{})[r] && !(snaps[REPS.findIndex(x=>x.id===r)]||{}).exists ? S.bloccoRep[r] : null;
+  const blocco = r => !S.admin && data === ymd(oggiLista(sede)) && (S.bloccoRep||{})[r] && !(snaps[REPS.findIndex(x=>x.id===r)]||{}).exists ? S.bloccoRep[r] : null;
   const blocchi = REPS.map(r => [r.id, blocco(r.id)]).filter(x => x[1]);
   /* lista vecchia ancora aperta ma quella di oggi già iniziata: non blocca, ma si deve poter aprire per finirla */
-  const vecchie = !S.admin && data === ymd(oggiLista()) ? REPS.filter(r => (S.bloccoRep||{})[r.id] && !blocco(r.id)).map(r => [r.id, S.bloccoRep[r.id]]) : [];
+  const vecchie = !S.admin && data === ymd(oggiLista(sede)) ? REPS.filter(r => (S.bloccoRep||{})[r.id] && !blocco(r.id)).map(r => [r.id, S.bloccoRep[r.id]]) : [];
   view('sede', `${S.admin?'<button class="link back" data-back>Indietro</button>':''}
     <h1>${esc(sedeNome(sede))}</h1><p class="muted">Lista di ${dayName(data)} ${fmt(data)}. Scegli il reparto.</p>${S.admin && soloGiac(sede) ? '<p><button class="btn" data-fattlibera>📷 Fattura senza ordine</button></p>' : ''}
     ${blocchi.length ? `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${blocchi.map(([r,d]) => `${repNome(r)}: c'è ancora la lista di ${dayName(d)} ${fmt(d)} da chiudere e inviare. Non puoi fare la lista nuova finché non la chiudi (se non c'è niente da ordinare, chiudila vuota).`).join('<br>')}</p>` : ''}
     ${vecchie.map(([r,d]) => `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${repNome(r)}: c'è ancora la lista di ${dayName(d)} ${fmt(d)} da finire e chiudere. <button class="btn" data-apri="${d}" style="margin-left:.5rem">Apri la lista di ${dayName(d)}</button></p>`).join('')}
-    ${!S.admin && data !== ymd(oggiLista()) ? `<p class="note">Stai guardando la lista di ${dayName(data)} ${fmt(data)}. <button class="link" data-apri="${ymd(oggiLista())}">Torna alla lista di oggi</button></p>` : ''}
+    ${!S.admin && data !== ymd(oggiLista(sede)) ? `<p class="note">Stai guardando la lista di ${dayName(data)} ${fmt(data)}. <button class="link" data-apri="${ymd(oggiLista(sede))}">Torna alla lista di oggi</button></p>` : ''}
     <div class="sedi-grid" style="margin-top:1rem">${REPS.map((r,i) => { const st = statoConta(snaps[i], sede, r.id, data, i < 2 ? snaps[1-i] : null);
       const bd = blocco(r.id); if(bd){ st.stato = 'Prima chiudi la vecchia'; st.cls = 'wip'; st.info = `Tocca per aprire la lista di ${dayName(bd)} e chiuderla`; }
       return `<button class="sede-card ${st.cls}" data-r="${r.id}" style="min-height:130px"><span class="sc-name">${r.nome}</span><span class="pill ${st.cls}">${st.stato}</span><span class="sc-info">${st.info}</span></button>`; }).join('')}</div>`);
@@ -1282,7 +1286,7 @@ function renderChiusoSoloGiac(c){
     Promise.all(repartiDi(c.sede).filter(r => r.id !== c.reparto).map(r => db.collection('conteggi').doc(`${c.sede}_${c.data}_${r.id}`).get().catch(() => null)))
       .then(sn => { c._altri = sn.filter(x => x && x.exists).map(x => ({id: x.id, ...x.data()})); if(S.conta === c) renderChiusoSoloGiac(c); }); }
   const altriChiusi = (c._altri||[]).filter(o => o.stato === 'chiuso' && o.dettaglio);
-  const altriAperti = !c._altri ? [] : [...c._altri.filter(o => o.stato !== 'chiuso'), ...(c.data === ymd(oggiLista()) ? repartiDi(c.sede).filter(r => r.id !== c.reparto && !c._altri.some(o => o.reparto === r.id)).map(r => ({reparto: r.id})) : [])];
+  const altriAperti = !c._altri ? [] : [...c._altri.filter(o => o.stato !== 'chiuso'), ...(c.data === ymd(oggiLista(c.sede)) ? repartiDi(c.sede).filter(r => r.id !== c.reparto && !c._altri.some(o => o.reparto === r.id)).map(r => ({reparto: r.id})) : [])];
   const extraDi = f => altriChiusi.flatMap(o => (o.inoltrati||{})[f] ? [] : o.dettaglio.filter(r => inOrd(r) && r.ordine > 0 && fornScelto(r) === f).map(r => ({...r, _da: o})));
   const altri = det.filter(r => !inOrdine.includes(r));
   const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unitaG||r.unita||'') : r.diretto ? 'ordine diretto' : 'non contato';
