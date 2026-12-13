@@ -979,7 +979,7 @@ const oraBreve = iso => { const d = new Date(iso); return d.toLocaleTimeString('
 
 /* avviso a Luigi quando il locale chiude la lista */
 const testoAvviso = c => { const det = c.dettaglio || [], n = det.filter(r => typeof r.g === 'number').length, k = det.filter(r => r.ordine > 0).length;
-  return `*${sedeNome(c.sede)}, ${repNome(c.reparto)}*\nGiacenza di ${dayName(c.data)} ${fmt(c.data)} chiusa da ${c.operatore||''}: ${n} articoli contati${!soloGiac(c.sede) && k ? `, ${k} da ordinare` : ''}.\n${location.origin}`; };
+  return `*${sedeNome(c.sede)}, ${repNome(c.reparto)}*\n${n ? 'Giacenza' : 'Lista ordini'} di ${dayName(c.data)} ${fmt(c.data)} chiusa da ${c.operatore||''}: ${[n ? `${n} articoli contati` : '', k && (!soloGiac(c.sede) || !n) ? `${k} da ordinare` : ''].filter(Boolean).join(', ') || 'niente da ordinare'}.\n${location.origin}`; };
 function renderChiuso(){
   const c = S.conta, det = c.dettaglio || [];
   /* stessa lista ridisegnata dopo una scelta: resta dove eri, non tornare in cima */
