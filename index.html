@@ -293,6 +293,8 @@ const FUERTE_SEED = [
   ['Mercadona bar','Mercadona','PZ','sala',[],'Birra 1906:Cassa|Estrella Galicia:Cassa|Birra Tropical:Cassa|Zucchero|Zucchero di canna|Bustine di zucchero|Biscotti']
 ];
 const FUERTE_SEZ = FUERTE_SEED.map(x => x[0]);
+/* Fuerte: pizzeria e cucina scrivono direttamente quanto ordinare (niente giacenza); bar e sala restano a giacenza con min e max */
+const DIR_FU_SEZ = ['Latticini e salumi','Farine e dispensa','Farine Apoza','Dolci','Verdura e frutta','Megahielo','Mercadona','Pulizia'];
 /* freschi: niente minimo e massimo, la quantità la scegli tu ogni volta guardando la giacenza */
 const MANO_SEED = ['Mozzarella','Bufala','Burrata','Stracciatella'];
 /* confezioni Fuerte: ghiaccio in borse da 5 sacchi, basilico a mezze casse */
@@ -317,9 +319,9 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   'Estrella Galicia': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
   'Birra 1906': {unita:'Bottiglia', conf:12, ordUnita:['Pack','Pack']},
   /* verdure Carmur: si contano i pezzi, sotto 3 pezzi si ordina 1 kg (min 3 messo solo alla prima conversione, poi lo decidi tu) */
-  'Melanzane': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}},
-  'Peperoni': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}, prezzo:3.40, prezzoData:'2026-11-23'},
-  'Zucchine': {unita:'PZ', lotto:1, ordKg:true, sediFu:{scorta:3, max:3}, prezzo:3.10, prezzoData:'2026-11-23'},
+  'Melanzane': {unita:'KG', lotto:0, ordKg:false},
+  'Peperoni': {unita:'KG', lotto:0, ordKg:false, prezzo:3.40, prezzoData:'2026-11-23'},
+  'Zucchine': {unita:'KG', lotto:0, ordKg:false, prezzo:3.10, prezzoData:'2026-11-23'},
   /* Carmur 23/11/2026: prezzi cambiati */
   /* patatine contate a buste da 2,5 kg: nell'ordine anche i kg */
   'Patatine': {unita:'Busta', conf:0, kgUnita:2.5, prezzo:4.60, prezzoData:'2026-11-24'},
@@ -555,7 +557,7 @@ async function onAuth(u){
   ascolta();
 }
 
-const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
+const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino</span></div>
     <div class="who"><span>${S.admin ? 'Gestione' : esc(sedeNome(S.sede))}</span><button class="link" id="logout">Esci</button></div></header>
@@ -583,7 +585,7 @@ async function go(tab){
   }
   S.tab = tab;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab===tab));
-  ({settimana:renderSettimana, ordini:renderOrdini, magazzino:renderMagazzino, conta:renderContaScelta, storico:renderStorico, analisi:renderAnalisi, catalogo:()=>renderCatalogo(), utenti:renderUtenti})[tab]();
+  ({settimana:renderSettimana, ordini:renderOrdini, magazzino:renderMagazzino, conta:renderContaScelta, storico:renderStorico, consuntivo:renderConsuntivo, analisi:renderAnalisi, catalogo:()=>renderCatalogo(), utenti:renderUtenti})[tab]();
 }
 
 /* ============ CONTEGGIO ============ */
@@ -1245,9 +1247,9 @@ function renderChiusoSoloGiac(c){
   S.tieniScroll = S.view === 'conta' && S.ultimoChiuso === c.id; S.ultimoChiuso = c.id;
   const det = c.dettaglio || [], cd = toDate(c.chiuso);
   const contati = det.filter(r => typeof r.g === 'number');
-  const inOrdine = det.filter(r => r.inOrdine || (typeof r.g === 'number' && (r.ordine > 0 || isMano(r.id))));
+  const inOrdine = det.filter(r => r.inOrdine || (r.diretto && r.ordine > 0) || (typeof r.g === 'number' && (r.ordine > 0 || isMano(r.id))));
   const altri = det.filter(r => !inOrdine.includes(r));
-  const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unitaG||r.unita||'') : 'non contato';
+  const gTxt = r => typeof r.g === 'number' ? fmtN(r.g) + ' ' + (r.unitaG||r.unita||'') : r.diretto ? 'ordine diretto' : 'non contato';
   const qtaOpts = r => { const vals = new Set([...Array(31).keys()]); if(isFraz(r.unita) || r.unita === 'Cassa') for(let v = 0.5; v < 10; v++) vals.add(v);
     const art = S.articoli.find(x => x.id === r.id), cf = art ? Number(art.conf) || 0 : 0; if(cf > 1) for(let k = 1; k <= 5; k++) vals.add(cf * k); if(r.ordine > 0) vals.add(r.ordine); return [...vals].sort((a,b)=>a-b); };
   const conForn = inOrdine.filter(r => r.ordine > 0 && fornScelto(r));
@@ -1391,6 +1393,60 @@ function renderContaScelta(){
 }
 
 /* ============ ADMIN: STORICO ============ */
+/* Consuntivo del mese: cosa è stato ordinato (quantità e valore ai prezzi del catalogo), storico degli ordini e confronto con le fatture */
+async function renderConsuntivo(){
+  const sede = S.csSede || (SEDI.some(s => s.id === 'fuerte') ? 'fuerte' : sedeAttiva()), tipo = S.csTipo || 'dir';
+  const oggi = ymd(new Date()), mese = S.csMese || oggi.slice(0,7);
+  view('consuntivo', `<div class="vhead"><h1>Consuntivo</h1><select id="css" class="sel">${SEDI.map(s=>`<option value="${s.id}"${s.id===sede?' selected':''}>${esc(s.nome)}</option>`).join('')}</select>
+    <select id="csm" class="sel"></select>
+    <select id="cst" class="sel"><option value="dir"${tipo==='dir'?' selected':''}>Ordini diretti (pizzeria e cucina)</option><option value="tutti"${tipo==='tutti'?' selected':''}>Tutti gli ordini</option></select>
+    <button class="btn" id="cscsv">Esporta Excel</button></div>
+    <p class="muted small">Quanto è stato ordinato nel mese, dalle liste chiuse (con le tue correzioni), valorizzato ai prezzi del catalogo. Dove si scrive solo l'ordine, l'ordinato è il consumo del mese: non tiene conto di quello che resta in magazzino a fine mese.</p>
+    <div id="csb"><p class="loading">Caricamento…</p></div>`);
+  $('#css').onchange = e => { S.csSede = e.target.value; renderConsuntivo(); };
+  $('#cst').onchange = e => { S.csTipo = e.target.value; renderConsuntivo(); };
+  const qs = await storicoSede(sede); if(S.view !== 'consuntivo') return;
+  const liste = qs.docs.map(d => d.data()).filter(d => d.stato === 'chiuso' && d.dettaglio);
+  const mesi = [...new Set([oggi.slice(0,7), ...liste.map(d => d.data.slice(0,7))])].sort().reverse();
+  const nomeMese = m => new Date(m + '-15T12:00:00').toLocaleDateString('it-IT', {month:'long', year:'numeric'});
+  $('#csm').innerHTML = mesi.map(m => `<option value="${m}"${m===mese?' selected':''}>${nomeMese(m)}</option>`).join('');
+  $('#csm').onchange = e => { S.csMese = e.target.value; renderConsuntivo(); };
+  const fornDi = r => soloGiac(sede) ? (fornScelto(r) || r.fornitore || '') : (r.fornitore || '');
+  const righeDi = d => d.dettaglio.filter(r => r.ordine > 0 && (tipo === 'tutti' || r.diretto));
+  const somma = m => { const acc = {}; liste.filter(d => d.data.startsWith(m)).forEach(d => righeDi(d).forEach(r => {
+      const f = fornDi(r), p = prezzoF(r, f) || 0, k = r.id || r.nome;
+      const x = acc[k] = acc[k] || {nome: r.nome, sezione: r.sezione || '', unita: r.unita || '', qta: 0, volte: 0, valore: 0, senzaPrezzo: false, forn: new Set()};
+      x.qta += r.ordine; x.volte++; x.valore += r.ordine * p; if(!p) x.senzaPrezzo = true; x.forn.add(f); })); return acc; };
+  const cur = somma(mese), prevM = (() => { const d = new Date(mese + '-15T12:00:00'); d.setMonth(d.getMonth() - 1); return ymd(d).slice(0,7); })(), prev = somma(prevM);
+  const ordini = liste.filter(d => d.data.startsWith(mese)).map(d => ({d, righe: righeDi(d)})).filter(x => x.righe.length).sort((a,b) => b.d.data.localeCompare(a.d.data));
+  const arts = Object.entries(cur).map(([k,x]) => ({k, ...x})).sort((a,b) => a.sezione.localeCompare(b.sezione) || b.valore - a.valore);
+  const tot = arts.reduce((t,x) => t + x.valore, 0), totPrev = Object.values(prev).reduce((t,x) => t + x.valore, 0);
+  /* fatture del mese, per fornitore: confronto con l'ordinato */
+  let fatt = []; try{ const fs = await db.collection('fatture').where('sede','==',sede).get(); fatt = fs.docs.map(d => d.data()).filter(f => (f.data||'').startsWith(mese)); }catch(e){}
+  if(S.view !== 'consuntivo') return;
+  const perForn = {}; arts.forEach(x => x.forn.forEach(f => { perForn[f] = perForn[f] || {ord: 0, fatt: 0, imp: 0, n: 0}; perForn[f].ord += x.valore / x.forn.size; }));
+  fatt.forEach(f => { const y = perForn[f.fornitore] = perForn[f.fornitore] || {ord: 0, fatt: 0, imp: 0, n: 0}; y.fatt += +f.totale || 0; y.imp += +f.imponibile || 0; y.n++; });
+  const q = (v, u) => `${fmtN(Math.round(v*100)/100)} ${esc(u)}`;
+  if(!arts.length) $('#csb').innerHTML = `<p class="empty">Nessun ordine${tipo==='dir' ? ' diretto' : ''} nelle liste chiuse di ${esc(nomeMese(mese))}.</p>`;
+  else $('#csb').innerHTML = `<div class="kpis"><div><b>${ordini.length}</b>liste con ordini</div><div><b>${arts.length}</b>articoli ordinati</div><div><b>${eur(tot)}</b>valore stimato</div><div><b>${totPrev ? (tot >= totPrev ? '+' : '−') + fmtN(Math.abs(Math.round((tot/totPrev - 1) * 1000) / 10)) + '%' : '–'}</b>rispetto a ${esc(nomeMese(prevM))}${totPrev ? ` (${eur(totPrev)})` : ''}</div></div>
+    ${[...groupBy(arts, x => x.sezione)].map(([sz, list]) => `<h2 class="h2">${esc(sz || 'Senza sezione')} <small class="muted">${eur(list.reduce((t,x) => t + x.valore, 0))}</small></h2>
+      <div class="tblw"><table class="tbl"><thead><tr><th>Articolo</th><th class="n">Ordinato</th><th class="n">Volte</th><th class="n">Mese prima</th><th class="n">Valore</th></tr></thead><tbody>
+      ${list.map(x => { const pv = prev[x.k]; return `<tr><td>${esc(x.nome)} <small class="muted">${esc([...x.forn].join(', '))}</small></td><td class="n">${q(x.qta, x.unita)}</td><td class="n">${x.volte}</td><td class="n">${pv ? q(pv.qta, pv.unita) : '–'}</td><td class="n">${x.valore ? eur(x.valore) : ''}${x.senzaPrezzo ? ' <small class="muted">(senza prezzo)</small>' : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>`).join('')}
+    <h2 class="h2">Fatture del mese per fornitore</h2>
+    <p class="muted small">Ordinato stimato contro fatture caricate nella Lista ordini. Le fatture comprendono tutto quello che arriva da quel fornitore, anche ordini non in questo elenco.</p>
+    <div class="tblw"><table class="tbl"><thead><tr><th>Fornitore</th><th class="n">Ordinato stimato</th><th class="n">Fatture (imponibile)</th><th class="n">Fatture (totale)</th></tr></thead><tbody>
+    ${Object.entries(perForn).sort((a,b) => (b[1].fatt + b[1].ord) - (a[1].fatt + a[1].ord)).map(([f,y]) => `<tr><td>${esc(f)}</td><td class="n">${y.ord ? eur(y.ord) : '–'}</td><td class="n">${y.n ? eur(y.imp) : '<small class="muted">nessuna</small>'}</td><td class="n">${y.n ? eur(y.fatt) + ` <small class="muted">(${y.n})</small>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <h2 class="h2">Storico ordini del mese</h2>
+    ${ordini.map(({d, righe}) => `<details class="det"><summary>${esc(dayName(d.data))} ${fmt(d.data)} · ${esc(repNome(d.reparto))}${d.operatore ? ' · ' + esc(d.operatore) : ''} · ${righe.length} articoli · ${eur(righe.reduce((t,r) => t + r.ordine * (prezzoF(r, fornDi(r)) || 0), 0))}</summary>
+      <ul>${righe.map(r => `<li><b>${esc(qtaTxt(r))}</b> ${esc(r.nome)} <small class="muted">${esc(fornDi(r))}</small></li>`).join('')}</ul></details>`).join('')}`;
+  $('#cscsv').onclick = () => {
+    const rows = [['Sezione','Articolo','Fornitore','Ordinato','Unità','Volte','Mese prima','Valore €']].concat(arts.map(x => [x.sezione, x.nome, [...x.forn].join(', '), fmtN(Math.round(x.qta*100)/100), x.unita, x.volte, prev[x.k] ? fmtN(Math.round(prev[x.k].qta*100)/100) : '', fmtN(Math.round(x.valore*100)/100)]))
+      .concat([['','Totale','','','','','',fmtN(Math.round(tot*100)/100)]]);
+    const csv = '﻿' + rows.map(r => r.map(v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }).join(';')).join('\n');
+    const x = document.createElement('a'); x.href = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})); x.download = `consuntivo_${sede}_${mese}.csv`; x.click(); };
+}
 async function renderStorico(){
   const sel = S.stSede || '';
   view('storico', `<div class="vhead"><h1>Storico liste</h1><select id="ss" class="sel"><option value="">Tutte le pizzerie</option>${SEDI.map(s=>`<option value="${s.id}"${s.id===sel?' selected':''}>${esc(s.nome)}</option>`).join('')}</select></div><div id="sl"><p class="loading">Caricamento…</p></div>`);
@@ -1656,6 +1712,8 @@ async function allineaCatalogo(){
   /* Fuerte: fornitori alternativi allineati al seed (es. liquori HGR anche da SDM Food) */
   const altSeed = new Map(fuerteStd().map(x => [x.nome, x.alt || []]));
   const altFu = S.articoli.filter(a => a.sedeSola && altSeed.has(a.nome) && JSON.stringify(a.alt || []) !== JSON.stringify(altSeed.get(a.nome)));
+  /* una sola volta: gli articoli Fuerte di pizzeria e cucina passano a ordine diretto (poi la spunta la gestisci tu dall'articolo) */
+  const dirFu = S.articoli.filter(a => a.sedeSola === 'fuerte' && !a.dirFu && DIR_FU_SEZ.includes(a.sezione));
   const fixFu = S.articoli.filter(a => a.sedeSola && FIX_FUERTE[a.nome] && Object.entries(FIX_FUERTE[a.nome]).some(([k,v]) => k !== 'sediFu' && JSON.stringify(a[k]) !== JSON.stringify(v)));
   const sanf30 = S.articoli.filter(a => a.sezione === MAG30.sezione && !(SOLO_SEDI_ART[a.nome] && !SOLO_SEDI_ART[a.nome].includes(MAG30.sedeScorte))), riattiva30 = sanf30.length && sanf30.every(a => !attivo(a, MAG30.sedeScorte)) ? sanf30 : [];
   const sezSede = S.articoli.filter(a => SEDI.some(s => !sezInSede(a.sezione,s.id) && attivo(a,s.id)));
@@ -1664,7 +1722,7 @@ async function allineaCatalogo(){
   const fuoriSede = ita.filter(a => SOLO_SEDI_ART[a.nome] && SEDI.some(s => !SOLO_SEDI_ART[a.nome].includes(s.id) && attivo(a,s.id)));
   const fornSeed = {}; std.forEach(x => { if(!x.sedeSola && ['Sammarco','Artioli','Bernardo Legnami'].includes(x.forn)) fornSeed[key(x.nome)] = x.forn; });
   const cambiaForn = ita.filter(a => fornSeed[key(a.nome)] && a.fornitore !== fornSeed[key(a.nome)]);
-  if(!nuovi.length && !tolti.length && !lotti.length && !confs.length && !prezzi.length && !prezziFu.length && !fixFu.length && !altFu.length && !riattiva30.length && !cambiaSez.length && !fuoriSede.length && !sezSede.length && !cambiaForn.length){ toast('Il catalogo è già allineato','ok'); return; }
+  if(!dirFu.length && !nuovi.length && !tolti.length && !lotti.length && !confs.length && !prezzi.length && !prezziFu.length && !fixFu.length && !altFu.length && !riattiva30.length && !cambiaSez.length && !fuoriSede.length && !sezSede.length && !cambiaForn.length){ toast('Il catalogo è già allineato','ok'); return; }
   const righe = [];
   const nuoviFu = nuovi.filter(x => x.sedeSola), nuoviIt = nuovi.filter(x => !x.sedeSola);
   if(nuoviFu.length) righe.push(`Teperino Fuerte: ${nuoviFu.length} articoli nuovi (${[...new Set(nuoviFu.map(x => x.sez))].join(', ')})`);
@@ -1675,6 +1733,7 @@ async function allineaCatalogo(){
   if(riattiva30.length) righe.push('Riattivati gli articoli Sanfelici della 3.0 (li conta la 2.0 nel Magazzino Sanfelici 3.0)');
   if(prezzi.length) righe.push('Prezzi dai DDT Sanfelici: ' + prezzi.length + ' articoli');
   if(altFu.length) righe.push('Fuerte, fornitori alternativi: ' + altFu.length + ' articoli (es. ' + altFu.slice(0,3).map(a => a.nome).join(', ') + ')');
+  if(dirFu.length) righe.push(`Fuerte, pizzeria e cucina a ordine diretto (scrivono quanto ordinare, niente giacenza): ${dirFu.length} articoli`);
   if(fixFu.length) righe.push('Fuerte, correzioni: ' + fixFu.map(a => a.nome + (FIX_FUERTE[a.nome].unita ? ' contato a ' + FIX_FUERTE[a.nome].unita : '')).join(', '));
   if(prezziFu.length) righe.push('Prezzi Fuerte dalle fatture: ' + prezziFu.map(a=>a.nome).join(', '));
   if(confs.length) righe.push('Cartoni interi: ' + confs.map(a=>a.nome+' da '+CONF_SEED[a.nome]).join(', '));
@@ -1684,7 +1743,7 @@ async function allineaCatalogo(){
   if(!await ask(righe.join('\n\n') + '\n\nProcedere?')) return;
   const b = db.batch();
   nuovi.filter(x => x.sedeSola).forEach(x => b.set(db.collection('articoli').doc(), {nome:x.nome, sezione:x.sez, fornitore:x.forn, unita:x.unit, ordine:ord++,
-    sedi:{[x.sedeSola]: {on:true, scorta:x.stock, max:x.max, ...((FIX_FUERTE[x.nome]||{}).sediFu||{})}}, sedeSola:x.sedeSola, alt:x.alt, mano:MANO_SEED.includes(x.nome), diretto:false, reparto:x.rep, lotto:0, conf:FUERTE_CONF[x.nome]||0, ...(FUERTE_ORD[x.nome] ? {ordUnita: FUERTE_ORD[x.nome]} : {}), ...(TORTE_FUERTE.includes(x.nome) ? {ordTorte: true} : {}), ...(FUERTE_LOTTO[x.nome] ? {lotto: FUERTE_LOTTO[x.nome]} : {}), ...(PREZZI_FUERTE[x.nome] ? {prezzo: PREZZI_FUERTE[x.nome], prezzoData: PREZZI_FUERTE_DATA} : {}), ...(({sediFu, ...fx}) => fx)(FIX_FUERTE[x.nome] || {})}));
+    sedi:{[x.sedeSola]: {on:true, scorta:x.stock, max:x.max, ...((FIX_FUERTE[x.nome]||{}).sediFu||{})}}, sedeSola:x.sedeSola, alt:x.alt, mano:MANO_SEED.includes(x.nome), diretto:DIR_FU_SEZ.includes(x.sez), dirFu:1, reparto:x.rep, lotto:0, conf:FUERTE_CONF[x.nome]||0, ...(FUERTE_ORD[x.nome] ? {ordUnita: FUERTE_ORD[x.nome]} : {}), ...(TORTE_FUERTE.includes(x.nome) ? {ordTorte: true} : {}), ...(FUERTE_LOTTO[x.nome] ? {lotto: FUERTE_LOTTO[x.nome]} : {}), ...(PREZZI_FUERTE[x.nome] ? {prezzo: PREZZI_FUERTE[x.nome], prezzoData: PREZZI_FUERTE_DATA} : {}), ...(({sediFu, ...fx}) => fx)(FIX_FUERTE[x.nome] || {})}));
   nuovi.filter(x => !x.sedeSola).forEach(x => { const scs = scorteSeed(x.sc), mxs = scorteSeed(x.mx), dir = SEZ_DIRETTE[x.sez]; const sedi = {};
     SEDI.forEach(s => sedi[s.id] = {on: !(dir && dir.escludi.includes(s.id)) && sezInSede(x.sez,s.id), scorta: dir ? 0 : scs[s.id], max: dir ? 0 : mxs[s.id]});
     b.set(db.collection('articoli').doc(), {lotto:LOTTI_SEED[x.nome]||0, conf:CONF_SEED[x.nome]||0, nome:x.nome, sezione:x.sez, fornitore:x.forn, unita:x.unit, ordine:ord++, sedi, diretto:!!dir, reparto:repSeed(x.sez,x.nome)}); });
@@ -1695,6 +1754,7 @@ async function allineaCatalogo(){
   riattiva30.forEach(a => b.update(db.collection('articoli').doc(a.id), {[`sedi.${MAG30.sedeScorte}.on`]: true}));
   prezzi.forEach(a => b.update(db.collection('articoli').doc(a.id), {prezzo: PREZZI_SEED[a.nome], prezzoData: PREZZI_DATA}));
   altFu.forEach(a => b.update(db.collection('articoli').doc(a.id), {alt: altSeed.get(a.nome)}));
+  dirFu.forEach(a => b.update(db.collection('articoli').doc(a.id), {diretto: true, dirFu: 1}));
   fixFu.forEach(a => { const {sediFu, ...fx} = FIX_FUERTE[a.nome]; const up = {...fx};
     if(sediFu && !a.ordKg){ const fu = (a.sedi||{})[a.sedeSola] || {}; up.sedi = {...(a.sedi||{}), [a.sedeSola]: {...fu, ...sediFu}}; }
     b.update(db.collection('articoli').doc(a.id), up); });
