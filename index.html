@@ -331,6 +331,10 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   /* articoli a cartone: nell'ordine diretto si scrivono i cartoni */
   'Pelati Gustarosso': {conf:6, ordUnita:['Cartone','Cartoni']}, 'Provola': {conf:16, ordUnita:['Cartone','Cartoni']},
   'Bufala': {conf:8, ordUnita:['Cartone','Cartoni']}, 'Babà al rum': {conf:12, ordUnita:['Cartone','Cartoni']},
+  'Pelati Bellitalia': {conf:6, ordUnita:['Cartone','Cartoni']},
+  /* crocchette e cuoppo a buste; caffè e deca li gestisce il bar, a giacenza */
+  'Crocchette': {unita:'Busta'}, 'Cuoppo': {unita:'Busta'},
+  'Caffè': {repFu:'sala', diretto:false}, 'Decaffeinato': {repFu:'sala', diretto:false},
   /* ghiaccio: lo gestisce il bar, a giacenza con min e max */
   'Ghiaccio': {repFu:'sala', diretto:false, dirFu:1},
   'Birra Tropical': {unita:'Bottiglia', conf:6, ordUnita:['Pack','Pack']},
