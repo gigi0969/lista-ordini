@@ -333,7 +333,10 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   'Bufala': {conf:8, ordUnita:['Cartone','Cartoni']}, 'Babà al rum': {conf:12, ordUnita:['Cartone','Cartoni']},
   'Pelati Bellitalia': {conf:6, ordUnita:['Cartone','Cartoni']},
   /* crocchette e cuoppo a buste; caffè e deca li gestisce il bar, a giacenza */
-  'Crocchette': {unita:'Busta'}, 'Cuoppo': {unita:'Busta'},
+  'Crocchette': {unita:'Busta', repFu:'cucina'}, 'Cuoppo': {unita:'Busta', repFu:'cucina'},
+  /* li ordina la cucina (ordine diretto) */
+  'Tovaglioli piccoli dolci': {repFu:'cucina', diretto:true, dirFu:1}, 'Biscotti': {repFu:'cucina', diretto:true, dirFu:1},
+  'Latte condensato': {repFu:'sala', diretto:false},
   'Caffè': {repFu:'sala', diretto:false}, 'Decaffeinato': {repFu:'sala', diretto:false},
   /* Mercadona: questi li ordina la pizzeria, il resto la cucina */
   'Wurstel': {repFu:'pizzeria'}, 'Frutti di mare': {repFu:'pizzeria'}, 'Lievito': {repFu:'pizzeria'}, 'Sale': {repFu:'pizzeria'},
