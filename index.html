@@ -327,7 +327,8 @@ const FIX_FUERTE = {'Appetizer': {unita:'Bottiglia', conf:24, ordUnita:['Cassa',
   /* verdura e frutta divise per reparto: pizzeria e cucina scrivono l'ordine, la frutta del bar va a giacenza */
   'Basilico': {repFu:'pizzeria'}, 'Rucola': {repFu:'pizzeria'}, 'Pomodorini': {repFu:'pizzeria', prezzo:4.70, prezzoData:'2026-11-23'}, 'Patate': {repFu:'pizzeria'}, 'Cipolla rossa': {repFu:'pizzeria'}, 'Aglio': {repFu:'pizzeria'},
   'Insalata cogollos': {repFu:'cucina'}, 'Pomodoro grande': {repFu:'cucina'}, 'Pepino': {repFu:'cucina'}, 'Carote': {repFu:'cucina'},
-  'Limoni': {repFu:'sala', diretto:false}, 'Lime': {repFu:'sala', diretto:false}, 'Pere': {repFu:'sala', diretto:false}, 'Mele': {repFu:'sala', diretto:false}, 'Erba buena': {repFu:'sala', diretto:false}, 'Arance': {repFu:'sala', diretto:false},
+  /* frutta del bar: il barista scrive quanto ordinare (ordine diretto) */
+  'Limoni': {repFu:'sala', diretto:true}, 'Lime': {repFu:'sala', diretto:true}, 'Pere': {repFu:'sala', diretto:true}, 'Mele': {repFu:'sala', diretto:true}, 'Erba buena': {repFu:'sala', diretto:true}, 'Arance': {repFu:'sala', diretto:true},
   /* articoli a cartone: nell'ordine diretto si scrivono i cartoni */
   'Pelati Gustarosso': {conf:6, ordUnita:['Cartone','Cartoni']}, 'Provola': {conf:16, ordUnita:['Cartone','Cartoni']},
   'Bufala': {conf:8, ordUnita:['Cartone','Cartoni']}, 'Babà al rum': {conf:12, ordUnita:['Cartone','Cartoni']},
@@ -492,7 +493,9 @@ const ALT_SEDI = ['gramsci','amendola'];
 const altDi = (r,c) => { const art = S.articoli.find(x => x.id === r.id);
   const alt = art && art.sedeSola && (art.alt||[]).length ? art.alt : (ALT_FORN[r.nome] && ALT_SEDI.includes(c.sede) ? ALT_FORN[r.nome] : null);
   if(!alt) return []; const base = r.fornOrig || r.fornitore; return [base, ...alt].filter((f,i,arr) => f !== r.fornitore && arr.indexOf(f) === i); };
-const isDir = a => !!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione));
+/* fornitori a ordine diretto solo in certe pizzerie (si scrive quanto ordinare invece della giacenza) */
+const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici']};
+const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || (DIR_FORN_SEDE[S.ctxSede]||[]).includes(a.fornitore);
 /* Fornitori a consegna programmata (non ogni settimana): compaiono solo nella lista che precede la prossima consegna, impostata dal titolare */
 const FORNITORI_PROGRAMMATI = ['Sal De Riso'];
 /* Le liste si possono fare in qualsiasi giorno. Dopo mezzanotte (fino alle 6) la lista vale ancora per il giorno prima. */
@@ -506,7 +509,10 @@ const addGiorni = (ds,n) => { const d = new Date(ds+'T12:00:00'); d.setDate(d.ge
 const finestraProg = d => [addGiorni(d,-7), addGiorni(d,-1)];
 const inGiorno = (a,data) => {
   const g = (a.sedeSola === 'fuerte' ? GIORNI_FUERTE : GIORNI_FORNITORE)[a.fornitore]; if(g && !g.includes(new Date(data+'T12:00:00').getDay())) return false;
-  if(FORNITORI_PROGRAMMATI.includes(a.fornitore)){ const d = (S.consegne||{})[a.fornitore]; if(!d) return true; const [da,a2] = finestraProg(d); return data >= da && data <= a2 && !(S.progOrdinati||{})[a.fornitore]; }
+  if(FORNITORI_PROGRAMMATI.includes(a.fornitore)){ const rq = (S.consegne||{})[a.fornitore + '|richiesta'];
+    /* richiesta dal titolare col pulsante: compare oggi e domani, finché non viene contato */
+    if(rq && data >= rq && data <= addGiorni(rq,1) && !(S.progRq||{})[a.fornitore]) return true;
+    const d = (S.consegne||{})[a.fornitore]; if(!d) return true; const [da,a2] = finestraProg(d); return data >= da && data <= a2 && !(S.progOrdinati||{})[a.fornitore]; }
   return true;
 };
 function ultimaLista(){ return oggiLista(); }
@@ -624,6 +630,7 @@ function sedeAttiva(){ if(!S.sedeAttiva){ try{ S.sedeAttiva = localStorage.getIt
   return SEDI.some(s => s.id === S.sedeAttiva) ? S.sedeAttiva : SEDI[0].id; }
 function setSedeAttiva(id){ S.sedeAttiva = id; try{ localStorage.setItem('lo-sede', id); }catch(e){} }
 async function openSede(sede,data){
+  S.ctxSede = sede;
   if(S.admin) setSedeAttiva(sede);
   view('sede','<p class="loading">Caricamento…</p>');
   let snaps;
@@ -636,15 +643,27 @@ async function openSede(sede,data){
   const blocchi = REPS.map(r => [r.id, blocco(r.id)]).filter(x => x[1]);
   /* lista vecchia ancora aperta ma quella di oggi già iniziata: non blocca, ma si deve poter aprire per finirla */
   const vecchie = !S.admin && data === ymd(oggiLista(sede)) ? REPS.filter(r => (S.bloccoRep||{})[r.id] && !blocco(r.id)).map(r => [r.id, S.bloccoRep[r.id]]) : [];
+  await caricaProgOrdinati(sede, data); if(S.view!=='sede') return;
+  /* giacenza dei fornitori programmati (Sal De Riso) da fare oggi: avviso in alto */
+  const progDaFare = FORNITORI_PROGRAMMATI.map(f => { const tutti = S.articoli.filter(x => x.fornitore === f && attivo(x, sede)); if(!tutti.length) return null;
+    const a = tutti.filter(x => inGiorno(x, data)), rep = REPS.find(r => r.id === repProg(tutti[0])); if(!rep) return null;
+    return {f, rep, sez: tutti[0].sezione, n: tutti.length, oggi: a.length > 0}; }).filter(Boolean);
   view('sede', `${S.admin?'<button class="link back" data-back>Indietro</button>':''}
     <h1>${esc(sedeNome(sede))}</h1><p class="muted">Lista di ${dayName(data)} ${fmt(data)}. Scegli il reparto.</p>${S.admin && soloGiac(sede) ? '<p><button class="btn" data-fattlibera>📷 Fattura senza ordine</button></p>' : ''}
+    ${progDaFare.map(x => x.oggi ? `<div class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700;display:flex;flex-wrap:wrap;gap:.6rem;align-items:center">🍰 Da fare oggi: giacenza ${esc(x.f)} (${x.n} articoli), nella lista «${esc(x.rep.nome)}». <button class="btn primary" data-prog="${esc(x.rep.id)}" data-f="${esc(x.f)}" data-sez="${esc(x.sez)}">Fai giacenza ${esc(x.f)}</button></div>`
+      : `<div class="note" style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center"><button class="btn" data-prog="${esc(x.rep.id)}" data-f="${esc(x.f)}" data-sez="${esc(x.sez)}" data-forza="1">🍰 Giacenza ${esc(x.f)}</button><span class="small muted">Quando ${esc(x.f)} annuncia la consegna: conta i suoi dolci e chiudi la lista.</span></div>`).join('')}
     ${blocchi.length ? `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${blocchi.map(([r,d]) => `${repNome(r)}: c'è ancora la lista di ${dayName(d)} ${fmt(d)} da chiudere e inviare. Non puoi fare la lista nuova finché non la chiudi (se non c'è niente da ordinare, chiudila vuota).`).join('<br>')}</p>` : ''}
     ${vecchie.map(([r,d]) => `<p class="note" style="background:var(--tom-s);color:var(--tom);font-weight:700">${repNome(r)}: c'è ancora la lista di ${dayName(d)} ${fmt(d)} da finire e chiudere. <button class="btn" data-apri="${d}" style="margin-left:.5rem">Apri la lista di ${dayName(d)}</button></p>`).join('')}
     ${!S.admin && data !== ymd(oggiLista(sede)) ? `<p class="note">Stai guardando la lista di ${dayName(data)} ${fmt(data)}. <button class="link" data-apri="${ymd(oggiLista(sede))}">Torna alla lista di oggi</button></p>` : ''}
     <div class="sedi-grid" style="margin-top:1rem">${REPS.map((r,i) => { const st = statoConta(snaps[i], sede, r.id, data, i < 2 ? snaps[1-i] : null);
       const bd = blocco(r.id); if(bd){ st.stato = 'Prima chiudi la vecchia'; st.cls = 'wip'; st.info = `Tocca per aprire la lista di ${dayName(bd)} e chiuderla`; }
       return `<button class="sede-card ${st.cls}" data-r="${r.id}" style="min-height:130px"><span class="sc-name">${r.nome}</span><span class="pill ${st.cls}">${st.stato}</span><span class="sc-info">${st.info}</span></button>`; }).join('')}</div>`);
-  main().onclick = e => { if(e.target.closest('[data-fattlibera]')){ fatturaLibera(sede); return; } const o = e.target.closest('[data-apri]'); if(o){ openSede(sede, o.dataset.apri); return; }
+  main().onclick = async e => { if(e.target.closest('[data-fattlibera]')){ fatturaLibera(sede); return; } const o = e.target.closest('[data-apri]'); if(o){ openSede(sede, o.dataset.apri); return; }
+    const pg = e.target.closest('[data-prog]'); if(pg){ S.daSede = Date.now(); const bd = blocco(pg.dataset.prog); await openConta(sede, bd || data, pg.dataset.prog);
+      const f = pg.dataset.f; if(pg.dataset.forza && S.conta && !(S.conta.prog||[]).includes(f)){
+        if(S.conta.stato === 'chiuso'){ toast(`La lista di oggi è già chiusa: ${S.admin ? 'premi Riapri per aggiungere' : 'chiedi a ' + NOME_ORDINI + ' di riaprirla per aggiungere'} ${f}`,'err'); return; }
+        S.conta.prog = [...(S.conta.prog||[]), f]; renderConta(); saveBozza(); }
+      const h = [...document.querySelectorAll('.sez h2')].find(x => x.textContent.includes(pg.dataset.sez)); if(h) h.scrollIntoView({behavior:'smooth', block:'start'}); return; }
     const b = e.target.closest('[data-r]'); if(!b) return; S.daSede = Date.now(); const d = blocco(b.dataset.r);
     if(d){ toast(`Prima chiudi e invia la lista di ${dayName(d)} ${fmt(d)}`,'err'); openConta(sede, d, b.dataset.r); return; }
     openConta(sede, data, b.dataset.r); };
@@ -682,9 +701,11 @@ const sogliaInsolita = t => Math.max(t*2, t+2);
 const insolito = (a,v) => isDir(a) && typeof v === 'number' && S.abituali && S.abituali[a.id] > 0 && v > sogliaInsolita(S.abituali[a.id]);
 
 async function caricaProgOrdinati(sede, data, escludiId){
-  S.progOrdinati = {};
+  S.progOrdinati = {}; S.progRq = {};
   try{
     const qs = await storicoSede(sede);
+    FORNITORI_PROGRAMMATI.forEach(f => { const rq = (S.consegne||{})[f + '|richiesta']; if(!rq) return;
+      S.progRq[f] = qs.docs.some(x => { const c = x.data(); return x.id !== escludiId && c.stato==='chiuso' && c.data >= rq && (c.dettaglio||[]).some(r => r.fornitore===f && typeof r.g==='number'); }); });
     FORNITORI_PROGRAMMATI.forEach(f => { const d = (S.consegne||{})[f]; if(!d) return; const [da,a2] = finestraProg(d);
       S.progOrdinati[f] = qs.docs.some(x => { const c = x.data(); return x.id !== escludiId && c.stato==='chiuso' && c.data >= da && c.data <= a2 && (c.dettaglio||[]).some(r => r.fornitore===f && typeof r.g==='number'); }); });
   }catch(e){}
@@ -699,6 +720,7 @@ document.addEventListener('click', async e => { const b = e.target.closest && e.
     if(!sn.exists){ toast(`${repNome(rep)}: lista di ${dayName(c.data)} non ancora fatta`,'err'); return; } }catch(err){}
   openConta(c.sede, c.data, rep); }, true);
 async function openConta(sede,data,rep){
+  S.ctxSede = sede;
   if(S.admin) setSedeAttiva(sede);
   view('conta','<p class="loading">Caricamento…</p>');
   const id = `${sede}_${data}_${rep}`; let snap;
@@ -728,7 +750,9 @@ function rowHtml(a,v){
 
 function renderConta(){
   const c = S.conta;
-  const arts = artsPer(c.sede, c.reparto, c.data); S.contaArts = arts;
+  const arts0 = artsPer(c.sede, c.reparto, c.data), ids0 = new Set(arts0.map(a => a.id));
+  /* fornitori programmati aggiunti a mano con il pulsante (es. Sal De Riso fuori dalla finestra di consegna) */
+  const arts = [...arts0, ...progExtra(c).filter(a => !ids0.has(a.id))]; S.contaArts = arts;
   if(!arts.length){ view('conta', `<h1>${esc(sedeNome(c.sede))}, ${repNome(c.reparto)}</h1><p class="empty">Nessun articolo per questo reparto. ${S.admin?'Caricalo da Catalogo e scorte.':"Avvisa l'amministratore."}</p>`); return; }
   const groups = [...groupBy(arts,'sezione')]; S.contaGroups = groups; c.inviati = c.inviati || {};
   view('conta', `<button class="link back" data-sedeback>Cambia reparto</button>${repSwitch(S.conta)}
@@ -848,12 +872,14 @@ function updateCounts(){
 
 let saveT=null;
 function queueSave(){ const el=$('#saved'); if(el) el.textContent='Modifiche in attesa'; clearTimeout(saveT); saveT=setTimeout(saveBozza,1000); }
+const repProg = a => soloGiac(a.sedeSola || '') ? repsFu(a)[0] : repDi(a);
+const progExtra = c => (c.prog||[]).length ? S.articoli.filter(a => c.prog.includes(a.fornitore) && attivo(a, sedeScorte(c)) && repProg(a) === c.reparto) : [];
 function saveBozza(){
   saveT = null;
   const c = S.conta; if(!c || c.stato==='chiuso') return Promise.resolve();
   c.creato = c.creato || new Date();
   const el = $('#saved'); if(el) el.textContent = 'Salvataggio…';
-  const p = db.collection('conteggi').doc(c.id).set({sede:c.sede, data:c.data, reparto:c.reparto, stato:'bozza', operatore:c.operatore||'', righe:c.righe, inviati:c.inviati||{}, creato:c.creato, aggiornato:FV.serverTimestamp()});
+  const p = db.collection('conteggi').doc(c.id).set({sede:c.sede, data:c.data, reparto:c.reparto, stato:'bozza', operatore:c.operatore||'', righe:c.righe, inviati:c.inviati||{}, prog:c.prog||[], creato:c.creato, aggiornato:FV.serverTimestamp()});
   p.then(()=>{ const el=$('#saved'); if(el && S.conta===c) el.textContent='Salvato'; })
    .catch(e => toast('Salvataggio non riuscito: '+e.message,'err'));
   return p;
@@ -892,7 +918,7 @@ async function chiudiConta(){
         qs.docs.map(d=>d.data()).filter(d => d.stato==='chiuso' && d.data < c.data && d.dettaglio).sort((x,y)=>y.data.localeCompare(x.data))
           .some(d => { const r = d.dettaglio.find(x => MAG30.comuni.includes(x.nome) && x.ordine > 0 && x.fattura); if(r){ ultima = r.fattura; return true; } return false; }); }catch(e){}
       comuni.forEach(r => r.fattura = ultima === 'gramsci' ? 'amendola' : 'gramsci'); } }
-  const doc = {sede:c.sede, data:c.data, reparto:c.reparto, stato:'chiuso', operatore:c.operatore.trim(), righe:c.righe, inviati:inv, creato:c.creato||new Date(), chiuso:new Date(), dettaglio};
+  const doc = {sede:c.sede, data:c.data, reparto:c.reparto, stato:'chiuso', operatore:c.operatore.trim(), righe:c.righe, inviati:inv, prog:c.prog||[], creato:c.creato||new Date(), chiuso:new Date(), dettaglio};
   if(S.bloccoRep && S.bloccoRep[c.reparto] === c.data) delete S.bloccoRep[c.reparto];
   const btn = $('#chiudi'); btn.disabled=true; btn.textContent='Chiusura…';
   let offline = false;
@@ -1410,8 +1436,13 @@ async function renderSettimana(){
   const oggi = ymd(oggiLista()), da = addGiorni(oggi,-7);
   view('settimana', `<div class="vhead"><h1>Ultimi 7 giorni</h1></div>
     <div class="note warn" style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center">${FORNITORI_PROGRAMMATI.map(f => { const d = (S.consegne||{})[f]; const w = d ? finestraProg(d) : null;
-      return `<label class="fld inline" style="gap:.4rem">Prossima consegna ${esc(f)}<input type="date" data-cons="${esc(f)}" value="${d||''}"></label><span class="small">${d ? `compare nelle liste dal ${fmt(w[0])} al ${fmt(w[1])}, finché non viene ordinato` : 'non impostata: compare in tutte le liste'}</span>`; }).join('')}</div>
+      return `<label class="fld inline" style="gap:.4rem">Prossima consegna ${esc(f)}<input type="date" data-cons="${esc(f)}" value="${d||''}"></label><span class="small">${d ? (d < ymd(new Date()) ? `<b style="color:var(--tom)">⚠ consegna già passata: non compare più in nessuna lista. Imposta la data della prossima consegna.</b>` : `compare nelle liste dal ${fmt(w[0])} al ${fmt(w[1])}, finché non viene ordinato`) : 'non impostata: compare in tutte le liste'}</span>${(() => { const rq = (S.consegne||{})[f + '|richiesta'], att = rq && rq >= addGiorni(ymd(new Date()), -1);
+        return att ? `<span class="small"><b>Giacenza ${esc(f)} richiesta per ${fmt(rq)}</b></span> <button class="link" data-rqoff="${esc(f)}">annulla</button>` : `<button class="btn" data-rq="${esc(f)}">🍰 Chiedi giacenza ${esc(f)} adesso</button>`; })()}`; }).join('')}</div>
     <div id="sw" class="sedi-grid"><p class="loading">Caricamento…</p></div>`);
+  main().querySelectorAll('[data-rq],[data-rqoff]').forEach(b => b.onclick = async () => { const f = b.dataset.rq || b.dataset.rqoff;
+    S.consegne = {...(S.consegne||{}), [f + '|richiesta']: b.dataset.rq ? ymd(oggiLista()) : null};
+    await db.collection('config').doc('consegne').set(S.consegne);
+    toast(b.dataset.rq ? `Giacenza ${f} richiesta: compare in alto nelle liste di oggi delle pizzerie` : 'Richiesta annullata','ok'); renderSettimana(); });
   main().querySelectorAll('[data-cons]').forEach(i => i.onchange = async () => {
     S.consegne = {...(S.consegne||{}), [i.dataset.cons]: i.value || null};
     await db.collection('config').doc('consegne').set(S.consegne); toast('Consegna salvata','ok'); renderSettimana(); });
@@ -1615,7 +1646,7 @@ function catRow(a,sede){
 }
 
 function renderCatalogo(keep){
-  const sede = sedeAttiva();
+  const sede = sedeAttiva(); S.ctxSede = sede;
   if(!S.articoli.length){
     view('catalogo', `<h1>Catalogo e scorte</h1><p class="empty">Il catalogo è vuoto. Puoi caricarlo con gli articoli dei fogli cartacei attuali e poi modificarlo.</p><button class="btn primary big" id="seed" style="max-width:420px">Carica il catalogo dai fogli</button>`);
     $('#seed').onclick = seedCatalogo; return;
