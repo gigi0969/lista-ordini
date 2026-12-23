@@ -8,7 +8,13 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<!-- Firebase: si scarica subito, in parallelo con la pagina (sul telefono fa la differenza) -->
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js">
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
+<link rel="preconnect" href="https://firestore.googleapis.com">
 <style>
 :root{--bg:#EDF0EB;--card:#FFFFFF;--ink:#1D2A22;--muted:#5C695F;--line:#D3D9D1;--soft:#F6F8F5;--basil:#2D6A48;--basil-d:#1E4A32;--basil-s:#DCEADF;--tom:#B03D29;--tom-s:#F6DFD9;--amb:#8F6708;--amb-s:#F4E8C6;
   box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -572,19 +578,12 @@ async function onAuth(u){
   app.innerHTML = '<p class="loading" style="text-align:center">Caricamento…</p>';
   /* letture iniziali in parallelo: sul telefono ogni attesa in fila costa */
   const leggi = (col, id) => db.collection(col).doc(id).get().then(d => d.exists ? d.data() : null).catch(() => null);
-  const [ut, cons, imp, tel] = await Promise.all([S.admin ? null : leggi('utenti', S.email), leggi('config','consegne'), leggi('config','impostazioni'), leggi('config','telefoni')]);
-  S.consegne = cons || {}; S.impostazioni = imp || {}; S.telefoni = tel || {};
-  if(!S.admin){
-    S.sede = ut ? ut.sede : null;
-    if(!S.sede){
-      app.innerHTML = `<div class="login"><h1>Tablet non abbinato</h1><p>L'account ${esc(S.email)} non è collegato a nessuna pizzeria. L'amministratore deve abbinarlo nella sezione Tablet.</p><button class="btn" id="lo">Esci</button></div>`;
-      $('#lo').onclick = () => auth.signOut(); return;
-    }
-  }
+  /* il catalogo comincia a scaricarsi subito, insieme alle impostazioni: la pagina parte quando ci sono entrambi */
+  let confOk, confKo; const confP = new Promise((r, k) => { confOk = r; confKo = k; });
   primo = true; let tentativi = 0;
-  const ascolta = () => { unsubArt = db.collection('articoli').onSnapshot(qs => {
+  const ascolta = () => { unsubArt = db.collection('articoli').onSnapshot(async qs => {
     S.articoli = qs.docs.map(d => ({id:d.id, ...d.data()})).sort(sortArt);
-    if(primo){ primo=false; shell(); route(); }
+    if(primo){ primo=false; try{ await confP; }catch(e){ return; } shell(); route(); }
     else if(S.view==='catalogo' && !Object.keys(S.catPending).length) renderCatalogo(true);
   }, async err => {
     /* Problema noto con più schede aperte: riprova da solo prima di mostrare l'errore */
@@ -592,6 +591,16 @@ async function onAuth(u){
     app.innerHTML = `<div class="login"><h1>Errore di accesso</h1><p>${esc(err.message)}</p><p>Chiudi le altre schede dell'app e riprova.</p><button class="btn primary big" onclick="location.reload()">Riprova</button><button class="link" style="margin-top:1rem" onclick="auth.signOut()">Esci</button></div>`;
   }); };
   ascolta();
+  const [ut, cons, imp, tel] = await Promise.all([S.admin ? null : leggi('utenti', S.email), leggi('config','consegne'), leggi('config','impostazioni'), leggi('config','telefoni')]);
+  S.consegne = cons || {}; S.impostazioni = imp || {}; S.telefoni = tel || {};
+  if(!S.admin){
+    S.sede = ut ? ut.sede : null;
+    if(!S.sede){
+      app.innerHTML = `<div class="login"><h1>Tablet non abbinato</h1><p>L'account ${esc(S.email)} non è collegato a nessuna pizzeria. L'amministratore deve abbinarlo nella sezione Tablet.</p><button class="btn" id="lo">Esci</button></div>`;
+      $('#lo').onclick = () => auth.signOut(); confKo(); if(unsubArt){ unsubArt(); unsubArt = null; } return;
+    }
+  }
+  confOk();
 }
 
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
