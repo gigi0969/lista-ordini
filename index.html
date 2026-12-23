@@ -1463,12 +1463,15 @@ async function renderSettimana(){
   main().querySelectorAll('[data-cons]').forEach(i => i.onchange = async () => {
     S.consegne = {...(S.consegne||{}), [i.dataset.cons]: i.value || null};
     await db.collection('config').doc('consegne').set(S.consegne); toast('Consegna salvata','ok'); renderSettimana(); });
-  let docs;
-  /* solo le liste degli ultimi 7 giorni, non tutto lo storico: molto più veloce */
-  try{ const qs = await db.collection('conteggi').where('data','>=',da).get(); docs = qs.docs.map(d => ({id:d.id, ...d.data()})).filter(d => d.data >= da); }
-  catch(e){ $('#sw').innerHTML = `<p class="loading">Errore: ${esc(e.message)}</p>`; return; }
-  if(S.view!=='settimana') return;
-  $('#sw').innerHTML = SEDI.map(s => {
+  /* solo le liste degli ultimi 7 giorni. Prima mostra subito quelle già salvate sul telefono, poi aggiorna dal server */
+  const q = db.collection('conteggi').where('data','>=',da), toDocs = qs => qs.docs.map(d => ({id:d.id, ...d.data()})).filter(d => d.data >= da);
+  let mostrato = false;
+  try{ const qc = await q.get({source:'cache'}); if(qc.size && S.view === 'settimana'){ disegnaSettimana(toDocs(qc), oggi, true); mostrato = true; } }catch(e){}
+  try{ const qs = await q.get(); if(S.view === 'settimana') disegnaSettimana(toDocs(qs), oggi, false); }
+  catch(e){ if(!mostrato) $('#sw').innerHTML = `<p class="loading">Errore: ${esc(e.message)}</p>`; }
+}
+function disegnaSettimana(docs, oggi, daCache){
+  $('#sw').innerHTML = (daCache ? '<p class="small muted" style="grid-column:1/-1;margin:0">Aggiornamento in corso…</p>' : '') + SEDI.map(s => {
     const mie = docs.filter(d => d.sede === s.id).sort((a,b)=>b.data.localeCompare(a.data) || (a.reparto||'').localeCompare(b.reparto||''));
     const righe = mie.map(c => { const o = mie.find(d => d.data === c.data && d.reparto !== c.reparto); const st = statoConta({exists:true, data:()=>c}, s.id, c.reparto, c.data, o ? {exists:true, data:()=>o} : null);
       return {cls:st.cls, html:`<span class="sc-info" data-open="${s.id}|${c.data}|${c.reparto}" style="cursor:pointer"><span class="pill ${st.cls}">${st.stato}</span> ${dayName(c.data).slice(0,3)} ${fmt(c.data).slice(0,5)}, ${repNome(c.reparto)}: ${st.info}</span>`}; });
