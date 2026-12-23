@@ -570,16 +570,17 @@ async function onAuth(u){
   S.email = (u.email||'').toLowerCase();
   S.admin = ADMIN_EMAILS.map(e=>e.toLowerCase()).includes(S.email);
   app.innerHTML = '<p class="loading" style="text-align:center">Caricamento…</p>';
+  /* letture iniziali in parallelo: sul telefono ogni attesa in fila costa */
+  const leggi = (col, id) => db.collection(col).doc(id).get().then(d => d.exists ? d.data() : null).catch(() => null);
+  const [ut, cons, imp, tel] = await Promise.all([S.admin ? null : leggi('utenti', S.email), leggi('config','consegne'), leggi('config','impostazioni'), leggi('config','telefoni')]);
+  S.consegne = cons || {}; S.impostazioni = imp || {}; S.telefoni = tel || {};
   if(!S.admin){
-    try{ const d = await db.collection('utenti').doc(S.email).get(); S.sede = d.exists ? d.data().sede : null; }catch(e){ S.sede=null; }
+    S.sede = ut ? ut.sede : null;
     if(!S.sede){
       app.innerHTML = `<div class="login"><h1>Tablet non abbinato</h1><p>L'account ${esc(S.email)} non è collegato a nessuna pizzeria. L'amministratore deve abbinarlo nella sezione Tablet.</p><button class="btn" id="lo">Esci</button></div>`;
       $('#lo').onclick = () => auth.signOut(); return;
     }
   }
-  try{ const cf = await db.collection('config').doc('consegne').get(); S.consegne = cf.exists ? cf.data() : {}; }catch(e){ S.consegne = {}; }
-  try{ const im = await db.collection('config').doc('impostazioni').get(); S.impostazioni = im.exists ? im.data() : {}; }catch(e){ S.impostazioni = {}; }
-  try{ const tl = await db.collection('config').doc('telefoni').get(); S.telefoni = tl.exists ? tl.data() : {}; }catch(e){ S.telefoni = {}; }
   primo = true; let tentativi = 0;
   const ascolta = () => { unsubArt = db.collection('articoli').onSnapshot(qs => {
     S.articoli = qs.docs.map(d => ({id:d.id, ...d.data()})).sort(sortArt);
@@ -634,6 +635,7 @@ async function openSede(sede,data){
   if(S.admin) setSedeAttiva(sede);
   view('sede','<p class="loading">Caricamento…</p>');
   let snaps;
+  const progP = S.articoli.some(x => FORNITORI_PROGRAMMATI.includes(x.fornitore) && attivo(x, sede)) ? caricaProgOrdinati(sede, data).catch(() => {}) : null;
   let REPS = repartiDi(sede).filter(r => r.id !== MAG30.id || artsPer(sede, r.id, data).length);
   /* Fuerte: le vecchie liste "Bar e sala" fatte prima della lista unica restano apribili */
   try{ snaps = await Promise.all(REPS.map(r => db.collection('conteggi').doc(`${sede}_${data}_${r.id}`).get())); const t = Date.now(); snaps.forEach(sn => { SNAPS[sn.id] = {t, snap: sn}; }); }
@@ -643,7 +645,7 @@ async function openSede(sede,data){
   const blocchi = REPS.map(r => [r.id, blocco(r.id)]).filter(x => x[1]);
   /* lista vecchia ancora aperta ma quella di oggi già iniziata: non blocca, ma si deve poter aprire per finirla */
   const vecchie = !S.admin && data === ymd(oggiLista(sede)) ? REPS.filter(r => (S.bloccoRep||{})[r.id] && !blocco(r.id)).map(r => [r.id, S.bloccoRep[r.id]]) : [];
-  await caricaProgOrdinati(sede, data); if(S.view!=='sede') return;
+  if(progP){ await progP; if(S.view!=='sede') return; }
   /* giacenza dei fornitori programmati (Sal De Riso) da fare oggi: avviso in alto */
   const progDaFare = FORNITORI_PROGRAMMATI.map(f => { const tutti = S.articoli.filter(x => x.fornitore === f && attivo(x, sede)); if(!tutti.length) return null;
     const a = tutti.filter(x => inGiorno(x, data)), rep = REPS.find(r => r.id === repProg(tutti[0])); if(!rep) return null;
@@ -681,8 +683,14 @@ function statoConta(sn, sede, rep, data, altroSn){
 /* Quantità abituali: media degli ordini (quando ordinato) nelle ultime 8 liste chiuse dello stesso reparto */
 /* storico di una sede: letto una volta e tenuto 3 minuti, così cambiare reparto è immediato */
 const STORICO = {};
-async function storicoSede(sede){ const c = STORICO[sede]; if(c && Date.now() - c.t < 180000) return c.qs;
-  const qs = await db.collection('conteggi').where('sede','==',sede).get(); STORICO[sede] = {t: Date.now(), qs}; return qs; }
+/* storico delle liste di una pizzeria: per velocità solo gli ultimi ~75 giorni (il consuntivo chiede dal mese che serve) */
+let NO_INDICE = false;
+async function storicoSede(sede, da){ da = da || addGiorni(ymd(new Date()), -75); const k = sede + '|' + da, c = STORICO[k]; if(c && Date.now() - c.t < 180000) return c.qs;
+  let qs;
+  if(!NO_INDICE){ try{ qs = await db.collection('conteggi').where('sede','==',sede).where('data','>=',da).get(); }
+    catch(e){ NO_INDICE = true; console.warn('Indice Firestore mancante (conteggi: sede + data). Crealo dal link qui sotto per caricare più veloce.', e.message); } }
+  if(!qs) qs = await db.collection('conteggi').where('sede','==',sede).get();
+  STORICO[k] = {t: Date.now(), qs}; return qs; }
 /* liste lette dalla pagina della pizzeria: riusate per 20 secondi quando apri un reparto */
 const SNAPS = {};
 async function leggiLista(id, cache){ const c = SNAPS[id]; if(cache && c && Date.now() - c.t < 20000) return c.snap;
@@ -927,7 +935,7 @@ async function chiudiConta(){
     const write = db.collection('conteggi').doc(c.id).set(pulito);
     await Promise.race([write, new Promise(r=>setTimeout(()=>{offline=true;r();},5000))]); }
   catch(e){ toast('Chiusura non riuscita: '+e.message,'err'); btn.disabled=false; btn.textContent=INOLTRO_DIRETTO ? 'Chiudi lista' : 'Chiudi lista e invia ordini'; return; }
-  S.conta = {id:c.id, ...doc}; S.altro = null; delete STORICO[c.sede]; Object.keys(LISTE_CACHE).forEach(k => delete LISTE_CACHE[k]); Object.keys(SNAPS).forEach(k => delete SNAPS[k]);
+  S.conta = {id:c.id, ...doc}; S.altro = null; Object.keys(STORICO).forEach(k => { if(k.startsWith(c.sede + '|')) delete STORICO[k]; }); Object.keys(LISTE_CACHE).forEach(k => delete LISTE_CACHE[k]); Object.keys(SNAPS).forEach(k => delete SNAPS[k]);
   /* si apre WhatsApp con l'avviso per Luigi già scritto: basta premere Invia */
   if(!S.admin && !offline && (INOLTRO_DIRETTO || soloGiac(c.sede))) try{ window.open(waUrl(testoAvviso(S.conta)), '_blank'); }catch(e){}
   if(c.reparto !== MAG30.id) try{ const ar = REPARTI.find(r => r.id !== c.reparto); const sa = await Promise.race([db.collection('conteggi').doc(`${c.sede}_${c.data}_${ar.id}`).get(), new Promise((_,rj)=>setTimeout(()=>rj(),4000))]); if(sa.exists) S.altro = {id: sa.id, ...sa.data()}; }catch(e){}
@@ -1485,7 +1493,7 @@ async function renderConsuntivo(){
   $('#css').onchange = e => { S.csSede = e.target.value; renderConsuntivo(); };
   $('#cst').onchange = e => { S.csTipo = e.target.value; renderConsuntivo(); };
   $('#csr').onchange = e => { S.csRep = e.target.value; renderConsuntivo(); };
-  const qs = await storicoSede(sede); if(S.view !== 'consuntivo') return;
+  const qs = await storicoSede(sede, (() => { const d = new Date(mese + '-15T12:00:00'); d.setMonth(d.getMonth() - 1); return ymd(d).slice(0,7) + '-01'; })()); if(S.view !== 'consuntivo') return;
   const liste = qs.docs.map(d => d.data()).filter(d => d.stato === 'chiuso' && d.dettaglio);
   const mesi = [...new Set([oggi.slice(0,7), ...liste.map(d => d.data.slice(0,7))])].sort().reverse();
   const nomeMese = m => new Date(m + '-15T12:00:00').toLocaleDateString('it-IT', {month:'long', year:'numeric'});
@@ -1961,8 +1969,7 @@ async function boot(){
   else {
     const b = 'https://www.gstatic.com/firebasejs/10.12.2/';
     await loadScript(b+'firebase-app-compat.js');
-    await loadScript(b+'firebase-auth-compat.js');
-    await loadScript(b+'firebase-firestore-compat.js');
+    await Promise.all([loadScript(b+'firebase-auth-compat.js'), loadScript(b+'firebase-firestore-compat.js')]);
     firebase.initializeApp(firebaseConfig);
     auth = firebase.auth(); db = firebase.firestore();
     db.enablePersistence().catch(()=>{});
