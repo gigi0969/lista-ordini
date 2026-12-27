@@ -603,9 +603,11 @@ async function onAuth(u){
   confOk();
 }
 
+/* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
+const APP_VER = '27/12 v2';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
-  app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino</span></div>
+  app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
     <div class="who"><span>${S.admin ? 'Gestione' : esc(sedeNome(S.sede))}</span><button class="link" id="logout">Esci</button></div></header>
     ${S.admin ? `<nav class="tabs">${TABS.map(t=>`<button data-tab="${t[0]}">${t[1]}</button>`).join('')}</nav>` : ''}
     ${DEMO ? '<div class="note warn" style="border-radius:0;margin:0;text-align:center">Versione di prova con dati finti</div>' : ''}
@@ -617,7 +619,7 @@ function shell(){
 async function route(){
   if(S.admin){ go(S.tab); return; }
   const oggi = ymd(oggiLista(S.sede)); let data = oggi;
-  try{ const qs = await db.collection('conteggi').where('sede','==',S.sede).get();
+  try{ const qs = await storicoSede(S.sede, addGiorni(oggi,-8));
     const aperte = qs.docs.map(d=>d.data()).filter(d => d.stato !== 'chiuso' && d.data < oggi && d.data >= addGiorni(oggi,-7)
       /* blocca solo se la lista vecchia contiene davvero qualcosa: aperta per sbaglio o solo col nome non conta */
       && Object.values(d.righe||{}).some(v => typeof v === 'number' && v > 0)).sort((a,b)=>b.data.localeCompare(a.data));
