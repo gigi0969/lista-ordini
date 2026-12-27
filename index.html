@@ -472,7 +472,8 @@ const sezInSede = (sez,sede) => !SEZ_SOLO[sede] || SEZ_SOLO[sede].includes(sez);
    e la fattura si alterna tra 2.0 e 3.0. */
 const MAG30 = {id:'mag30', nome:'Magazzino Sanfelici 3.0', sedeOspite:'gramsci', sedeScorte:'amendola', sezione:'Sanfelici', comuni:['Farina Lucia'], base:['Farina Tipo 1','Pelati S.Felici']};
 /* articoli Sanfelici della 3.0 che stanno nel magazzino alla 2.0: di base Farina Tipo 1 e Pelati S.Felici, si cambia dall'articolo (casella "Magazzino alla 2.0"). Il resto Sanfelici lo conta la 3.0 nella sua lista Pizzeria */
-const isMag30 = a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && (typeof a.mag30 === 'boolean' ? a.mag30 : MAG30.base.includes(a.nome));
+const isMag30 = a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && (typeof a.mag30 === 'boolean' ? a.mag30 : MAG30.base.some(n => nomeNorm(n) === nomeNorm(a.nome)));
+const nomeNorm = x => String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 /* Fuerte: una sola lista con tutto (cucina, bar, vini), così Mammafiore arriva in un unico ordine */
 const repartiDi = sede => soloGiac(sede) ? REP_FU_LIST : sede === MAG30.sedeOspite ? [...REPARTI, {id:MAG30.id, nome:MAG30.nome}] : REPARTI;
 const sedeScorte = c => c.reparto === MAG30.id ? MAG30.sedeScorte : c.sede;
@@ -606,7 +607,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v6';
+const APP_VER = '27/12 v7';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -649,9 +650,11 @@ async function openSede(sede,data){
   view('sede','<p class="loading">Caricamento…</p>');
   let snaps;
   const progP = S.articoli.some(x => FORNITORI_PROGRAMMATI.includes(x.fornitore) && attivo(x, sede)) ? caricaProgOrdinati(sede, data).catch(() => {}) : null;
-  let REPS = repartiDi(sede).filter(r => r.id !== MAG30.id || artsPer(sede, r.id, data).length);
+  let REPS = repartiDi(sede);
   /* Fuerte: le vecchie liste "Bar e sala" fatte prima della lista unica restano apribili */
-  try{ snaps = await Promise.all(REPS.map(r => db.collection('conteggi').doc(`${sede}_${data}_${r.id}`).get())); const t = Date.now(); snaps.forEach(sn => { SNAPS[sn.id] = {t, snap: sn}; }); }
+  try{ snaps = await Promise.all(REPS.map(r => db.collection('conteggi').doc(`${sede}_${data}_${r.id}`).get())); const t = Date.now(); snaps.forEach(sn => { SNAPS[sn.id] = {t, snap: sn}; });
+    /* Magazzino 3.0: si vede se ha articoli o se la lista del giorno esiste già */
+    const keep = REPS.map((r,i) => r.id !== MAG30.id || snaps[i].exists || artsPer(sede, r.id, data).length > 0); REPS = REPS.filter((r,i) => keep[i]); snaps = snaps.filter((x,i) => keep[i]); }
   catch(e){ main().innerHTML = `<p class="loading">Impossibile leggere le giacenze (${esc(e.message)}). Controlla la connessione e riprova.</p>`; return; }
   if(S.view!=='sede') return;
   const blocco = r => !S.admin && data === ymd(oggiLista(sede)) && (S.bloccoRep||{})[r] && !(snaps[REPS.findIndex(x=>x.id===r)]||{}).exists ? S.bloccoRep[r] : null;
