@@ -500,7 +500,7 @@ const altDi = (r,c) => { const art = S.articoli.find(x => x.id === r.id);
   const alt = art && art.sedeSola && (art.alt||[]).length ? art.alt : (ALT_FORN[r.nome] && ALT_SEDI.includes(c.sede) ? ALT_FORN[r.nome] : null);
   if(!alt) return []; const base = r.fornOrig || r.fornitore; return [base, ...alt].filter((f,i,arr) => f !== r.fornitore && arr.indexOf(f) === i); };
 /* fornitori a ordine diretto solo in certe pizzerie (si scrive quanto ordinare invece della giacenza) */
-const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici']};
+const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici'], formigine: ['Sanfelici']};
 const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || (DIR_FORN_SEDE[S.ctxSede]||[]).includes(a.fornitore);
 /* Fornitori a consegna programmata (non ogni settimana): compaiono solo nella lista che precede la prossima consegna, impostata dal titolare */
 const FORNITORI_PROGRAMMATI = ['Sal De Riso'];
