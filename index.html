@@ -609,7 +609,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v9';
+const APP_VER = '27/12 v10';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -624,11 +624,9 @@ function shell(){
 async function route(){
   if(S.admin){ go(S.tab); return; }
   const oggi = ymd(oggiLista(S.sede)); let data = oggi;
-  try{ const qs = await storicoSede(S.sede, addGiorni(oggi,-8));
-    const aperte = qs.docs.map(d=>d.data()).filter(d => d.stato !== 'chiuso' && d.data < oggi && d.data >= addGiorni(oggi,-7)
-      /* blocca solo se la lista vecchia contiene davvero qualcosa: aperta per sbaglio o solo col nome non conta */
-      && Object.values(d.righe||{}).some(v => typeof v === 'number' && v > 0)).sort((a,b)=>b.data.localeCompare(a.data));
-    S.bloccoRep = {}; aperte.forEach(d => { if(!S.bloccoRep[d.reparto]) S.bloccoRep[d.reparto] = d.data; }); }catch(e){ S.bloccoRep = {}; }
+  /* le liste vecchie rimaste aperte non bloccano più il personale: si lavora sempre sulla lista di oggi.
+     Quelle vecchie restano visibili all'amministratore (Questa settimana / Storico) che le chiude o le elimina */
+  S.bloccoRep = {};
   openSede(S.sede, data);
 }
 async function go(tab){
