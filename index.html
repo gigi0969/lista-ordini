@@ -474,7 +474,7 @@ const MAG30 = {id:'mag30', nome:'Magazzino Sanfelici 3.0', sedeOspite:'gramsci',
 /* articoli comuni 2.0/3.0: si contano solo alla 2.0 (Pizzeria) e la fattura si alterna, articolo per articolo, tra 2.0 e 3.0 */
 const isComune = a => MAG30.comuni.some(n => nomeNorm(n) === nomeNorm(a.nome || a));
 /* articoli Sanfelici della 3.0 che stanno nel magazzino alla 2.0: di base Farina Tipo 1 e Pelati S.Felici, si cambia dall'articolo (casella "Magazzino alla 2.0"). Il resto Sanfelici lo conta la 3.0 nella sua lista Pizzeria */
-const isMag30 = a => a.sezione === MAG30.sezione && !isComune(a) && (typeof a.mag30 === 'boolean' ? a.mag30 : MAG30.base.some(n => nomeNorm(n) === nomeNorm(a.nome)));
+const isMag30 = a => !a.sedeSola && !isComune(a) && (typeof a.mag30 === 'boolean' ? a.mag30 : a.sezione === MAG30.sezione && MAG30.base.some(n => nomeNorm(n) === nomeNorm(a.nome)));
 const nomeNorm = x => String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 /* Fuerte: una sola lista con tutto (cucina, bar, vini), così Mammafiore arriva in un unico ordine */
 const repartiDi = sede => soloGiac(sede) ? REP_FU_LIST : sede === MAG30.sedeOspite ? [...REPARTI, {id:MAG30.id, nome:MAG30.nome}] : REPARTI;
@@ -609,7 +609,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v8';
+const APP_VER = '27/12 v9';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -1778,7 +1778,7 @@ function editArticolo(id){
     <label class="fld">Prezzo per unità di conteggio (€, solo per te: serve a stimare il valore dell'ordine)${a.prezzoData?` <small class="muted">aggiornato il ${fmt(a.prezzoData)}</small>`:''}<input id="aprz" inputmode="decimal" value="${a.prezzo>0?String(a.prezzo).replace('.',','):''}"></label>
     ${a.sedeSola ? `<label class="fld" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="amano" ${a.mano?'checked':''} style="width:auto"> Quantità a scelta mia (freschi): niente ordine automatico, la scrivo io guardando la giacenza</label>` : ''}
     <label class="fld">Reparto<select id="arep">${(a.sedeSola && soloGiac(a.sedeSola) ? [...REP_FU_LIST, {id:'entrambi', nome:'Pizzeria e cucina'}] : REPARTI).map(r=>`<option value="${r.id}"${r.id===(id?(a.sedeSola && soloGiac(a.sedeSola) ? (repsFu(a).length > 1 ? 'entrambi' : repFu(a)) : repDi(a)):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
-    ${!a.sedeSola && a.sezione === MAG30.sezione && !isComune(a) ? `<label class="chk" style="margin-bottom:.6rem"><input type="checkbox" id="amag30"${id && isMag30(a)?' checked':''}> Magazzino alla 2.0: per la 3.0 questo articolo lo conta la 2.0 (Magazzino Sanfelici 3.0), non la 3.0</label>` : ''}
+    ${!a.sedeSola && !isComune(a) ? `<label class="chk" style="margin-bottom:.6rem"><input type="checkbox" id="amag30"${id && isMag30(a)?' checked':''}> Magazzino alla 2.0: per la 3.0 questo articolo lo conta la 2.0 (Magazzino Sanfelici 3.0), non la 3.0</label>` : ''}
     <label class="chk" style="margin-bottom:1rem"><input type="checkbox" id="adir"${a.diretto?' checked':''}> Ordine diretto: il personale scrive quanto ordinare, senza giacenza</label>
     <datalist id="dl-sez">${sezs.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <datalist id="dl-forn">${forns.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
