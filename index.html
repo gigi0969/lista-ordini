@@ -604,7 +604,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v3';
+const APP_VER = '27/12 v4';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -1820,7 +1820,8 @@ async function allineaCatalogo(){
   const dirFu = S.articoli.filter(a => a.sedeSola === 'fuerte' && !a.dirFu && DIR_FU_SEZ.includes(a.sezione));
   const fixFu = S.articoli.filter(a => a.sedeSola && FIX_FUERTE[a.nome] && Object.entries(FIX_FUERTE[a.nome]).some(([k,v]) => k !== 'sediFu' && JSON.stringify(a[k]) !== JSON.stringify(v)));
   const sanf30 = S.articoli.filter(a => a.sezione === MAG30.sezione && !(SOLO_SEDI_ART[a.nome] && !SOLO_SEDI_ART[a.nome].includes(MAG30.sedeScorte))), riattiva30 = sanf30.length && sanf30.every(a => !attivo(a, MAG30.sedeScorte)) ? sanf30 : [];
-  const sezSede = S.articoli.filter(a => SEDI.some(s => !sezInSede(a.sezione,s.id) && attivo(a,s.id)));
+  /* le sezioni attive per pizzeria le decide l'amministratore con "In uso": l'aggiornamento non le spegne più (SEZ_SOLO vale solo per gli articoli nuovi) */
+  const sezSede = [];
   std.forEach(x => { if(x.sedeSola) return; if(FORN_SEED_OVERRIDE[x.nome]) x.forn = FORN_SEED_OVERRIDE[x.nome]; if(SEZ_SEED_OVERRIDE[x.nome]) x.sez = SEZ_SEED_OVERRIDE[x.nome]; });
   const cambiaSez = ita.filter(a => SEZ_SEED_OVERRIDE[a.nome] && a.sezione !== SEZ_SEED_OVERRIDE[a.nome]);
   const fuoriSede = ita.filter(a => SOLO_SEDI_ART[a.nome] && SEDI.some(s => !SOLO_SEDI_ART[a.nome].includes(s.id) && attivo(a,s.id)));
