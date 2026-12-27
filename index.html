@@ -501,7 +501,7 @@ const altDi = (r,c) => { const art = S.articoli.find(x => x.id === r.id);
   if(!alt) return []; const base = r.fornOrig || r.fornitore; return [base, ...alt].filter((f,i,arr) => f !== r.fornitore && arr.indexOf(f) === i); };
 /* fornitori a ordine diretto solo in certe pizzerie (si scrive quanto ordinare invece della giacenza) */
 const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici'], formigine: ['Sanfelici']};
-const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || (DIR_FORN_SEDE[S.ctxSede]||[]).includes(a.fornitore);
+const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || (DIR_FORN_SEDE[S.ctxSede]||[]).some(f => [a.fornitore, a.sezione].some(x => String(x||'').trim().toLowerCase() === f.toLowerCase()));
 /* Fornitori a consegna programmata (non ogni settimana): compaiono solo nella lista che precede la prossima consegna, impostata dal titolare */
 const FORNITORI_PROGRAMMATI = ['Sal De Riso'];
 /* Le liste si possono fare in qualsiasi giorno. Dopo mezzanotte (fino alle 6) la lista vale ancora per il giorno prima. */
@@ -604,7 +604,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v2';
+const APP_VER = '27/12 v3';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
