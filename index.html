@@ -470,14 +470,16 @@ const sezInSede = (sez,sede) => !SEZ_SOLO[sede] || SEZ_SOLO[sede].includes(sez);
 /* Magazzino Sanfelici della 3.0: sta fisicamente alla 2.0, lo conta il tablet della 2.0 come terzo reparto ("mag30"),
    con minimi e massimi della 3.0 e ordine separato (fatturato a Viale Group). La Farina Lucia è comune: si conta solo alla 2.0
    e la fattura si alterna tra 2.0 e 3.0. */
-const MAG30 = {id:'mag30', nome:'Magazzino Sanfelici 3.0', sedeOspite:'gramsci', sedeScorte:'amendola', sezione:'Sanfelici', comuni:['Farina Lucia']};
+const MAG30 = {id:'mag30', nome:'Magazzino Sanfelici 3.0', sedeOspite:'gramsci', sedeScorte:'amendola', sezione:'Sanfelici', comuni:['Farina Lucia'], base:['Farina Tipo 1','Pelati S.Felici']};
+/* articoli Sanfelici della 3.0 che stanno nel magazzino alla 2.0: di base Farina Tipo 1 e Pelati S.Felici, si cambia dall'articolo (casella "Magazzino alla 2.0"). Il resto Sanfelici lo conta la 3.0 nella sua lista Pizzeria */
+const isMag30 = a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && (typeof a.mag30 === 'boolean' ? a.mag30 : MAG30.base.includes(a.nome));
 /* Fuerte: una sola lista con tutto (cucina, bar, vini), così Mammafiore arriva in un unico ordine */
 const repartiDi = sede => soloGiac(sede) ? REP_FU_LIST : sede === MAG30.sedeOspite ? [...REPARTI, {id:MAG30.id, nome:MAG30.nome}] : REPARTI;
 const sedeScorte = c => c.reparto === MAG30.id ? MAG30.sedeScorte : c.sede;
 const FATT = {gramsci:'TEPE (2.0)', amendola:'Viale Group (3.0)'};
 function artsPer(sede, rep, data){
-  if(rep === MAG30.id) return S.articoli.filter(a => a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) && attivo(a, MAG30.sedeScorte) && inGiorno(a,data));
-  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? repsFu(a).includes(rep) : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && a.sezione === MAG30.sezione));
+  if(rep === MAG30.id) return S.articoli.filter(a => isMag30(a) && attivo(a, MAG30.sedeScorte) && inGiorno(a,data));
+  return S.articoli.filter(a => attivo(a,sede) && (soloGiac(sede) ? repsFu(a).includes(rep) : repDi(a)===rep) && inGiorno(a,data) && !(sede === MAG30.sedeScorte && (isMag30(a) || MAG30.comuni.includes(a.nome))));
 }
 /* "1 Torta Torta al pistacchio" → "1 Torta al pistacchio" */
 const senzaDoppio = (q, nome) => { q = q.replace(/^([\d.,]+) PZ$/, '$1'); /* "5 Mozzarella", non "5 PZ Mozzarella" */ const m = q.match(/^([\d.,]+) (\S+)$/); return m && nome.toLowerCase().startsWith(m[2].toLowerCase() + ' ') ? `${m[1]} ${nome}` : `${q} ${nome}`; };
@@ -500,8 +502,8 @@ const altDi = (r,c) => { const art = S.articoli.find(x => x.id === r.id);
   const alt = art && art.sedeSola && (art.alt||[]).length ? art.alt : (ALT_FORN[r.nome] && ALT_SEDI.includes(c.sede) ? ALT_FORN[r.nome] : null);
   if(!alt) return []; const base = r.fornOrig || r.fornitore; return [base, ...alt].filter((f,i,arr) => f !== r.fornitore && arr.indexOf(f) === i); };
 /* fornitori a ordine diretto solo in certe pizzerie (si scrive quanto ordinare invece della giacenza) */
-const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici'], formigine: ['Sanfelici']};
-const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || (DIR_FORN_SEDE[S.ctxSede]||[]).some(f => [a.fornitore, a.sezione].some(x => String(x||'').trim().toLowerCase() === f.toLowerCase()));
+const DIR_FORN_SEDE = {senzaglutine: ['Sanfelici'], formigine: ['Sanfelici'], amendola: ['Sanfelici']};
+const isDir = a => (!!a.diretto && !((S.impostazioni||{}).giacenzaAlcolici && SEZ_ALCOLICI.includes(a.sezione))) || !(S.ctxSede === MAG30.sedeScorte && isMag30(a)) && (DIR_FORN_SEDE[S.ctxSede]||[]).some(f => [a.fornitore, a.sezione].some(x => String(x||'').trim().toLowerCase() === f.toLowerCase()));
 /* Fornitori a consegna programmata (non ogni settimana): compaiono solo nella lista che precede la prossima consegna, impostata dal titolare */
 const FORNITORI_PROGRAMMATI = ['Sal De Riso'];
 /* Le liste si possono fare in qualsiasi giorno. Dopo mezzanotte (fino alle 6) la lista vale ancora per il giorno prima. */
@@ -604,7 +606,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v4';
+const APP_VER = '27/12 v6';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -1662,7 +1664,7 @@ function catRow(a,sede){
   const on = p.on !== undefined ? p.on : s.on !== false;
   const sc = p.scorta !== undefined ? p.scorta : (Number(s.scorta) > 0 ? Number(s.scorta) : null);
   const mx = p.max !== undefined ? p.max : (Number(s.max) > 0 ? Number(s.max) : null);
-  return `<div class="row crow${on?'':' off'}" data-id="${a.id}"><div class="r-name"><button class="link nm" data-edit>${esc(a.nome)}</button><small>${esc(fornLabel(a))}, ${esc(a.unita||'')}${a.lotto>0?`, ordine fisso ${a.lotto}`:''}${a.conf>1?`, cartone da ${a.conf}`:''}${a.prezzo>0?`, ${eur(a.prezzo)}${a.prezzoPrec>0&&a.prezzoPrec!==a.prezzo?` <b style="color:${a.prezzo>a.prezzoPrec?'var(--tom)':'inherit'}">(prima ${eur(a.prezzoPrec)})</b>`:''}`:''}</small></div>
+  return `<div class="row crow${on?'':' off'}" data-id="${a.id}"><div class="r-name"><button class="link nm" data-edit>${esc(a.nome)}</button><small>${esc(fornLabel(a))}, ${esc(a.unita||'')}${a.lotto>0?`, ordine fisso ${a.lotto}`:''}${a.conf>1?`, cartone da ${a.conf}`:''}${sede === MAG30.sedeScorte && isMag30(a) ? ', <b>magazzino alla 2.0</b>' : ''}${a.prezzo>0?`, ${eur(a.prezzo)}${a.prezzoPrec>0&&a.prezzoPrec!==a.prezzo?` <b style="color:${a.prezzo>a.prezzoPrec?'var(--tom)':'inherit'}">(prima ${eur(a.prezzoPrec)})</b>`:''}`:''}</small></div>
     <label class="chk"><input type="checkbox" data-on${on?' checked':''}> In uso</label>
     ${isDir(a) ? '<span class="sc">Ordine diretto</span>' : `<span class="mm"><label class="sc">Min<input inputmode="decimal" data-sc value="${sc?fmtN(sc):''}" autocomplete="off"></label><label class="sc">Max<input inputmode="decimal" data-mx value="${mx?fmtN(mx):''}" autocomplete="off"></label></span>`}</div>`;
 }
@@ -1770,13 +1772,14 @@ function editArticolo(id){
     <label class="fld">Prezzo per unità di conteggio (€, solo per te: serve a stimare il valore dell'ordine)${a.prezzoData?` <small class="muted">aggiornato il ${fmt(a.prezzoData)}</small>`:''}<input id="aprz" inputmode="decimal" value="${a.prezzo>0?String(a.prezzo).replace('.',','):''}"></label>
     ${a.sedeSola ? `<label class="fld" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" id="amano" ${a.mano?'checked':''} style="width:auto"> Quantità a scelta mia (freschi): niente ordine automatico, la scrivo io guardando la giacenza</label>` : ''}
     <label class="fld">Reparto<select id="arep">${(a.sedeSola && soloGiac(a.sedeSola) ? [...REP_FU_LIST, {id:'entrambi', nome:'Pizzeria e cucina'}] : REPARTI).map(r=>`<option value="${r.id}"${r.id===(id?(a.sedeSola && soloGiac(a.sedeSola) ? (repsFu(a).length > 1 ? 'entrambi' : repFu(a)) : repDi(a)):'pizzeria')?' selected':''}>${r.nome}</option>`).join('')}</select></label>
+    ${!a.sedeSola && a.sezione === MAG30.sezione && !MAG30.comuni.includes(a.nome) ? `<label class="chk" style="margin-bottom:.6rem"><input type="checkbox" id="amag30"${id && isMag30(a)?' checked':''}> Magazzino alla 2.0: per la 3.0 questo articolo lo conta la 2.0 (Magazzino Sanfelici 3.0), non la 3.0</label>` : ''}
     <label class="chk" style="margin-bottom:1rem"><input type="checkbox" id="adir"${a.diretto?' checked':''}> Ordine diretto: il personale scrive quanto ordinare, senza giacenza</label>
     <datalist id="dl-sez">${sezs.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <datalist id="dl-forn">${forns.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
     <div class="acts">${id?'<button class="btn danger" id="adel">Elimina</button>':''}<span class="sp"></span><button class="btn" data-close>Annulla</button><button class="btn primary" id="asave">Salva</button></div>`, m => {
     m.querySelector('#asave').onclick = async () => {
       const d = {nome:$('#an').value.trim(), sezione:$('#asz').value.trim()||'Varie', fornitore:($('#af').value === '__nuovo' ? $('#afn').value : $('#af').value).trim(), unita:$('#au').value, lotto:Math.max(0, parseInt($('#alot').value)||0), conf:Math.max(0, parseInt($('#aconf').value)||0), ...($('#amano') ? {mano: $('#amano').checked} : {}), ...(() => { const v = Math.max(0, parseFloat(($('#aprz').value||'').replace(',','.'))||0), old = Number(a.prezzo)||0;
-        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, reparto:['cucina','entrambi'].includes($('#arep').value) ? 'pizzeria' : $('#arep').value, ...(a.sedeSola && soloGiac(a.sedeSola) ? {repFu: $('#arep').value} : {})};
+        return v === old ? {} : {prezzo:v, prezzoData:ymd(new Date()), prezzoPrec:old}; })(), diretto:$('#adir').checked, ...($('#amag30') ? {mag30: $('#amag30').checked} : {}), reparto:['cucina','entrambi'].includes($('#arep').value) ? 'pizzeria' : $('#arep').value, ...(a.sedeSola && soloGiac(a.sedeSola) ? {repFu: $('#arep').value} : {})};
       if(!d.nome){ toast('Inserisci il nome','err'); return; }
       if(id && key0(a.nome) !== key0(d.nome)) d.exNomi = [...new Set([...(a.exNomi||[]), a.nome])]; /* rinominato: Aggiorna catalogo non lo ricrea */
       if(id) await db.collection('articoli').doc(id).update(d);
