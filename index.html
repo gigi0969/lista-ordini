@@ -609,7 +609,7 @@ async function onAuth(u){
 }
 
 /* versione del file, visibile in alto: serve a controllare che sia caricata l'ultima */
-const APP_VER = '27/12 v10';
+const APP_VER = '28/12 v11';
 const TABS = [['settimana','Questa settimana'],['ordini','Ordini'],['magazzino','Magazzino'],['storico','Storico liste'],['consuntivo','Consuntivo'],['catalogo','Catalogo e scorte'],['utenti','Tablet']];
 function shell(){
   app.innerHTML = `<header class="top"><div class="brand">Lista ordini<span>Gruppo Teperino · ${APP_VER}</span></div>
@@ -976,6 +976,8 @@ function inAttesa(c,f,a){
   if(!FORN_UNICI.includes(f) || !conStati(c) || inviatoF(c,f)) return false;
   if(!a || a.stato !== 'chiuso') return true;
   if(inviatoF(a,f)) return false;
+  /* l'altro reparto è chiuso ma non ha niente per questo fornitore: lo manda questa lista */
+  if(!righeF(a,f).length) return false;
   return (toDate(a.chiuso)||0) > (toDate(c.chiuso)||0);
 }
 function righeAltro(c,f,a = altroDoc(c)){
